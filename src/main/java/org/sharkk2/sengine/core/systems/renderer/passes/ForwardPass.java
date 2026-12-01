@@ -2,7 +2,6 @@ package org.sharkk2.sengine.core.systems.renderer.passes;
 
 import org.joml.Vector3f;
 import org.sharkk2.sengine.Engine;
-import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.classes.Scene;
 import org.sharkk2.sengine.core.classes.enums.DrawMode;
 import org.sharkk2.sengine.core.classes.enums.RenderMethod;
@@ -12,13 +11,13 @@ import org.sharkk2.sengine.core.systems.ShaderService;
 import org.sharkk2.sengine.core.systems.components.ModelComponent;
 import org.sharkk2.sengine.core.systems.renderer.FrameContext;
 import org.sharkk2.sengine.core.systems.renderer.RenderPass;
-import org.sharkk2.sengine.core.systems.renderer.Renderer;
 
 import static org.lwjgl.opengl.GL43.*;
 
 public class ForwardPass extends RenderPass {
     private final ShaderService.Shader objectShader;
     private final ShaderService.Shader depthShader;
+    private int prevIDTex;
 
     public ForwardPass(Engine engine) {
         super(engine, "forward_Pass");
@@ -29,7 +28,7 @@ public class ForwardPass extends RenderPass {
     }
 
     private void drawDepthModel(ModelComponent model, FrameContext ctx) {
-        if (!ctx.mainCamera.inFrustum(model.getOwner(), engine.getWindowAspectRatio(), model.bounds.boundingRadius) && engine.getIO("frustum_culling") && !model.getOwner().isDebuggingObject) return;
+        if (!ctx.mainCamera.inFrustum(model.bounds) && engine.getIO("frustum_culling") && !model.getOwner().isDebuggingObject) return;
         if (ctx.mainCamera.invisibleModels.contains(model)) return;
         glBindVertexArray(model.vao);
         depthShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
@@ -39,9 +38,9 @@ public class ForwardPass extends RenderPass {
         depthShader.setInt("uAlphaCutout", model.material.alphaCutout ? 1 : 0);
         depthShader.setInt("uInstanced", 0);
         int unit = 0;
-        unit = engine.getRenderer().bindTexture2D(depthShader, TextureSlot.ALBEDO, model.material.getAlbedoTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(depthShader, TextureSlot.OPACITY, model.material.getOpacityTexture(), unit);
-        engine.getRenderer().bindTexture2D(depthShader, TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture(), unit);
+        unit = engine.getRenderer().bindTexture2D(depthShader, TextureSlot.ALBEDO, model.material.getAlbedoTexture().getID(), unit);
+        unit = engine.getRenderer().bindTexture2D(depthShader, TextureSlot.OPACITY, model.material.getOpacityTexture().getID(), unit);
+        engine.getRenderer().bindTexture2D(depthShader, TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture().getID(), unit);
         int boffset = ctx.animationBoneOffsets.get(model);
         if (boffset >= 0) {
             depthShader.setInt("uSkinned", 1);
@@ -59,6 +58,12 @@ public class ForwardPass extends RenderPass {
             return;
         }
         glDisable(GL_STENCIL_TEST); // because we didn't care about forward stuff earlier, the stencil would just reject them, plus we dont even need it
+        int gIds = (int) frameContext.data.getValue("gbuffer.gIds");
+        if (gIds != prevIDTex) {
+            glBindFramebuffer(GL_FRAMEBUFFER, frameContext.defaultFrameBuffer);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT5, GL_TEXTURE_2D, gIds, 0);
+            prevIDTex = gIds;
+        }
 
         Scene.GlobalSceneLight gsl = frameContext.scene.environment.globalLight;
         Vector3f camPos = frameContext.mainCamera.getOwner().transform.getPosition();
@@ -75,7 +80,8 @@ public class ForwardPass extends RenderPass {
                 GL_COLOR_ATTACHMENT1,
                 GL_COLOR_ATTACHMENT2,
                 GL_COLOR_ATTACHMENT3,
-                GL_COLOR_ATTACHMENT4
+                GL_COLOR_ATTACHMENT4,
+                GL_COLOR_ATTACHMENT5
         });
         glDepthFunc(GL_EQUAL);
         glDepthMask(false);
@@ -88,6 +94,7 @@ public class ForwardPass extends RenderPass {
         objectShader.setInt("dlEnabled", gsl.enabled ? 1 : 0);
         objectShader.setFloat("dlNormalShadowBias", gsl.shadowNormalBias);
         objectShader.setInt("globalShadowEnabled", gsl.castShadow ? 1 : 0);
+        objectShader.setInt("gsCascadeLayers", gsl.shadowMap.layers);
         for (int i = 0; i < gsl.shadowMap.layers; i++) {
             objectShader.setMat4("gsCascadeMatrices[" + i + "]", gsl.shadowMap.matrices[i]);
             objectShader.setFloat("gsCascadeSplits[" + i + "]", gsl.shadowMap.splits[i]);
@@ -98,7 +105,7 @@ public class ForwardPass extends RenderPass {
         objectShader.setInt("globalShadowTex", 30);
 
         if (!frameContext.opaqueForwardModels.isEmpty() || !frameContext.transparentForwardModels.isEmpty()) {
-            engine.getRenderer().uploadLights(objectShader, camPos, frameContext.lights);
+            engine.getRenderer().uploadLight(objectShader, camPos, frameContext.lights);
         }
 
         frameContext.transparentForwardModels.sort((a, b) -> Float.compare(
@@ -112,15 +119,16 @@ public class ForwardPass extends RenderPass {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(true);
         for (ModelComponent model : frameContext.opaqueForwardModels) {
-            if (!frameContext.mainCamera.inFrustum(model.getOwner(), engine.getWindowAspectRatio(), model.bounds.boundingRadius) && engine.getIO("frustum_culling") && !model.getOwner().isDebuggingObject) continue;
             if (frameContext.mainCamera.invisibleModels.contains(model)) continue;
-            if ((model.material.isMasked() || (model.material.opacity >= 1.0f && model.material.getOpacityTexture() == -1))) {
+            if ((model.material.isMasked() || (model.material.opacity >= 1.0f && model.material.getOpacityTexture().getID() == -1))) {
               drawModel(model, frameContext);
               frameContext.renderCounter++;
             }
 
         }
         for (ModelComponent model : frameContext.transparentForwardModels) {drawTransparentModel(model, frameContext);}
+        glDrawBuffers(GL_COLOR_ATTACHMENT0);
+
     }
 
     private void drawModel(ModelComponent model, FrameContext ctx) {
@@ -136,21 +144,22 @@ public class ForwardPass extends RenderPass {
         objectShader.setInt("alphaCutout", model.material.alphaCutout ? 1 : 0);
         objectShader.setFloat("emissiveStrength", model.material.emissiveStrength);
         objectShader.setFloat("opacity", model.material.opacity);
-        boolean isPacked = (model.material.getRoughnessTexture() == model.material.getMetalnessTexture()) && (model.material.getRoughnessTexture() != -1);
+        objectShader.setInt("objId", model.getOwner().id);
+        boolean isPacked = (model.material.getRoughnessTexture() == model.material.getMetalnessTexture()) && (model.material.getRoughnessTexture().getID() != -1);
         objectShader.setInt("isPackedORM", isPacked ? 1 : 0);
         int unit = 0;
-        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ALBEDO, model.material.getAlbedoTexture(), unit);
+        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ALBEDO, model.material.getAlbedoTexture().getID(), unit);
         if (isPacked) {
-            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ROUGHNESS, model.material.getMetalnessTexture(), unit);
+            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ROUGHNESS, model.material.getMetalnessTexture().getID(), unit);
         } else {
-            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ROUGHNESS, model.material.getRoughnessTexture(), unit);
-            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.METALNESS, model.material.getMetalnessTexture(), unit);
+            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ROUGHNESS, model.material.getRoughnessTexture().getID(), unit);
+            unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.METALNESS, model.material.getMetalnessTexture().getID(), unit);
         }
-        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.NORMAL, model.material.getNormalTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.EMISSIVE, model.material.getEmissiveTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.AO, model.material.getAoTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture(), unit);
-        engine.getRenderer().bindTexture2D(objectShader,TextureSlot.OPACITY, model.material.getOpacityTexture(), unit);
+        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.NORMAL, model.material.getNormalTexture().getID(), unit);
+        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.EMISSIVE, model.material.getEmissiveTexture().getID(), unit);
+        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.AO, model.material.getAoTexture().getID(), unit);
+        unit = engine.getRenderer().bindTexture2D(objectShader,TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture().getID(), unit);
+        engine.getRenderer().bindTexture2D(objectShader,TextureSlot.OPACITY, model.material.getOpacityTexture().getID(), unit);
         int boffset = ctx.animationBoneOffsets.get(model);
         if (boffset >= 0) {
             objectShader.setInt("uSkinned", 1);
@@ -175,7 +184,6 @@ public class ForwardPass extends RenderPass {
 
     private void drawTransparentModel(ModelComponent mc, FrameContext ctx) {
         if (ctx.mainCamera.invisibleModels.contains(mc)) return;
-        if (!ctx.mainCamera.inFrustum(mc.getOwner(), engine.getWindowAspectRatio(), mc.bounds.boundingRadius) && engine.getIO("frustum_culling") && !mc.getOwner().isDebuggingObject) return;
         glCullFace(GL_FRONT);
         drawModel(mc, ctx);
         glCullFace(GL_BACK);

@@ -4,12 +4,14 @@ import org.joml.Vector2f;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.Helpers;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.exceptions.FrameBufferException;
 import org.sharkk2.sengine.core.systems.ShaderService;
 import org.sharkk2.sengine.core.systems.components.CameraComponent;
 import org.sharkk2.sengine.core.systems.renderer.FrameContext;
 import org.sharkk2.sengine.core.systems.renderer.RenderPass;
 import org.sharkk2.sengine.core.systems.renderer.RenderPrimitives;
+import org.w3c.dom.Text;
 
 import static org.lwjgl.glfw.GLFW.glfwGetTime;
 import static org.lwjgl.opengl.GL43.*;
@@ -17,10 +19,9 @@ import static org.lwjgl.opengl.GL43.*;
 public class PostProcessingPass extends RenderPass {
     private int width; // refactor this bs
     private int height;
-    private final int dummyTex;
+    private final Texture dummyTex;
     private final RenderPrimitives.RenderPrimitive quad = RenderPrimitives.quad();
     private final ShaderService.Shader shader;
-    private final Vector2f sunUV = new Vector2f();
     private int fbo;
     private int colorTex;
 
@@ -30,7 +31,7 @@ public class PostProcessingPass extends RenderPass {
         this.width = (int) engine.getValue("res_width");
         this.height = (int) engine.getValue("res_height");
         shader = engine.getShaderService().get("shaders/post/postVert.glsl", "shaders/post/postFrag.glsl");
-        dummyTex = engine.getAssetLoader().loadEmptyTexture3D(width, height, 1);
+        dummyTex = engine.getAssetService().textures.loadEmptyTexture3D(width, height, 1);
         create();
     }
 
@@ -83,49 +84,48 @@ public class PostProcessingPass extends RenderPass {
             shader.setInt("bloomTexture", 3);
         }
 
-        boolean hasLUT = frameContext.mainCamera.getColorGradingLUT() != -1;
+        boolean hasLUT = frameContext.mainCamera.getColorGradingLUT().getID() != -1;
         boolean gradingActive = engine.getIO("color_grading") && hasLUT;
         shader.setInt("useColorGrading", gradingActive ? 1 : 0);
-        glActiveTexture(GL_TEXTURE4);
         if (gradingActive) {
-            glBindTexture(GL_TEXTURE_3D, frameContext.mainCamera.getColorGradingLUT());
+            frameContext.mainCamera.getColorGradingLUT().bind(4);
         } else {
-            glBindTexture(GL_TEXTURE_3D, dummyTex);
+            dummyTex.bind(4);
         }
         shader.setInt("lutTexture", 4);
 
-        boolean lensDirt = frameContext.mainCamera.getLensDirtTexture() != -1 && engine.getIO("lens_dirt") && engine.getIO("bloom");
+        boolean lensDirt = frameContext.mainCamera.getLensDirtTexture().getID() != -1 && engine.getIO("lens_dirt") && engine.getIO("bloom");
         shader.setInt("useLensDirt", lensDirt?1:0);
         shader.setFloat("lensDirtIntensity", engine.getValue("lens_dirt.intensity"));
         if (lensDirt) {
-            glActiveTexture(GL_TEXTURE5);
-            glBindTexture(GL_TEXTURE_2D, frameContext.mainCamera.getLensDirtTexture());
+            frameContext.mainCamera.getLensDirtTexture().bind(5);
             shader.setInt("lensDirtTexture", 5);
         }
 
         glActiveTexture(GL_TEXTURE6);
         glBindTexture(GL_TEXTURE_2D, frameContext.data.getValueNumber("gbuffer.position").intValue());
         shader.setInt("gPosition", 6);
+
+        if (engine.getIO("volumetric_lighting")) {
+            glActiveTexture(GL_TEXTURE7);
+            glBindTexture(GL_TEXTURE_2D, frameContext.data.getValueNumber("volumetric.texture").intValue());
+            shader.setInt("volumetricTexture", 7);
+            shader.setInt("useVolumetrics", 1);
+        }  else {
+            shader.setInt("useVolumetrics", 0);
+        }
+
+
         shader.setInt("gammaCorrect", engine.getIO("gamma_correct") ? 1:0);
 
-        shader.setFloat("focusRange", cam.getFocusRange());
-        shader.setFloat("focusNearFalloff", cam.getFocusNearFalloff());
-        shader.setFloat("focusFarFalloff", cam.getFocusFarFalloff());
-        shader.setFloat("focusDist", cam.getFocusDistance());
+        shader.setFloat("focusRange", cam.focusRange);
+        shader.setFloat("focusNearFalloff", cam.focusNearFalloff);
+        shader.setFloat("focusFarFalloff", cam.focusFarFalloff);
+        shader.setFloat("focusDist", cam.focusDistance);
+        shader.setFloat("maxCocPixels", cam.focusStrength);
         shader.setFloat("vignette", cam.vignette);
         shader.setBoolean("DoFEnabled", cam.depthOfField);
 
-        shader.setInt("godraysEnabled", engine.getIO("light_shafts")&& frameContext.scene.environment.globalLight.enabled ? 1:0);
-        if (engine.getIO("light_shafts") && frameContext.scene.environment.globalLight.enabled && cam != null) {
-            Helpers.projectDirToScreen(frameContext.scene.environment.globalLight.direction, 1000f, sunUV, cam);
-            shader.setVec2("sunScreenPos", sunUV);
-            shader.setVec3("sunColor", frameContext.scene.environment.globalLight.color);
-            shader.setFloat("godrayExposure", engine.getValue("godray_exposure")); // 0.15f
-            shader.setFloat("godrayDecay", engine.getValue("godray_decay")); // 0.95;
-            shader.setFloat("godrayDensity", engine.getValue("godray_density")); // 0.7f;
-            shader.setFloat("godrayWeight", engine.getValue("godray_weight")); // 0.15f;
-            shader.setFloat("godrayMaxBrightness", engine.getValue("godray_max_brightness")); // 0.2f
-        }
 
         glBindVertexArray(quad.vao);
         glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -158,6 +158,6 @@ public class PostProcessingPass extends RenderPass {
 
     @Override
     protected String[] dependencies() {
-        return new String[]{"bloom_Pass"};
+        return new String[]{"bloom_Pass", "volumetric_Pass"};
     }
 }

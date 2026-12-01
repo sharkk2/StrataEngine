@@ -84,7 +84,11 @@ public class ScriptComponent extends Component {
     public Component copy() {
         ScriptComponent copy = new ScriptComponent(script);
         copy.name = name + "_copy";
+        copy.lua = lua;
         copy.runFrameInterval = runFrameInterval;
         return copy;
     }
+
+    @Override
+    protected void onDestroy() {}
 }

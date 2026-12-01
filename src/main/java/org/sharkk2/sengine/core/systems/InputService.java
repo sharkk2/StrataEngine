@@ -3,6 +3,7 @@ package org.sharkk2.sengine.core.systems;
 import org.lwjgl.glfw.GLFWGamepadState;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
 import org.sharkk2.sengine.core.classes.enums.InputType;
 
 import java.util.HashMap;
@@ -83,6 +84,7 @@ public class InputService {
     }
 
     public void update() {
+        Profiler.beginProfiling("input_service");
         mouseDX = 0;
         mouseDY = 0;
         scrollDX = 0;
@@ -108,6 +110,7 @@ public class InputService {
                 gamepadAxes[i] = gamepadState.axes(i);
             }
         }
+        Profiler.endProfiling("input_service");
     }
 
     public boolean isKeyDown(int key) {

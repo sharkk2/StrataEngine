@@ -8,6 +8,8 @@ public class HardwareMonitor {
     private static volatile int gpuTemperature = 0;
     private static Thread monitorThread;
     private static OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+    public static Runtime runtime = Runtime.getRuntime();
+
 
     public static void start() {
         monitorThread = new Thread(() -> {

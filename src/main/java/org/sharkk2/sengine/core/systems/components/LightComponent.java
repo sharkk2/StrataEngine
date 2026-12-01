@@ -6,6 +6,7 @@ import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.classes.Component;
 import org.sharkk2.sengine.core.classes.CubeShadowMap;
 import org.sharkk2.sengine.core.classes.ShadowMap;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.enums.ShadowQuality;
 
 import java.util.ArrayList;
@@ -25,7 +26,8 @@ public class LightComponent extends Component {
     public float quadratic = 0.032f;
     public float spotLightInnerCutoff = 0.966f;
     public float spotLightOuterCutoff = 0.866f;
-    public int lightCookieTex = -1;
+    public float volumetricScale = 0f;
+    public Texture lightCookieTex = Texture.emptyTexture();
     public ShadowMap spotLightShadowMap = new ShadowMap(ShadowQuality.MEDIUM);
     public CubeShadowMap pointLightShadowMap = new CubeShadowMap(ShadowQuality.MEDIUM);
     private final List<ModelComponent> shadowCastingExclusions = new ArrayList<>();
@@ -84,6 +86,9 @@ public class LightComponent extends Component {
     protected void onUpdate() {
 
     }
+
+    @Override
+    protected void onDestroy() {}
 
     @Override
     public Component copy() {

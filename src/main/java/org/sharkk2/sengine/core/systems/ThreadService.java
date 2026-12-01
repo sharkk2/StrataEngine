@@ -1,5 +1,7 @@
 package org.sharkk2.sengine.core.systems;
 
+import org.sharkk2.sengine.Logger;
+
 import java.util.concurrent.*;
 
 public class ThreadService {
@@ -20,7 +22,12 @@ public class ThreadService {
     }
 
     public void runTask(Runnable task) {
-        CompletableFuture<Void> future = CompletableFuture.runAsync(task, executor);
+        executor.execute(() -> {
+            try {task.run();}
+            catch (Exception t) {
+                Logger.error("Exception in worker thread [" + Thread.currentThread().getName() + "]", t);
+            }
+        });
     }
 
     public void runMainThread(Runnable task) {
@@ -35,6 +42,8 @@ public class ThreadService {
         if (Thread.currentThread() == mainThread) {
             try {
                 return task.call();
+            } catch (RuntimeException | Error e) {
+                throw e;
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -42,16 +51,14 @@ public class ThreadService {
 
         CompletableFuture<T> future = new CompletableFuture<>();
         mainThreadTasks.add(() -> {
-            try {
-                future.complete(task.call());
-            } catch (Exception e) {
-                future.completeExceptionally(e);
+            try {future.complete(task.call());}
+            catch (Throwable t) {
+                future.completeExceptionally(t);
             }
         });
 
-        try {
-            return future.get();
-        } catch (Exception e) {
+        try {return future.get();}
+        catch (Exception e) {
             throw new RuntimeException(e);
         }
     }
@@ -59,7 +66,10 @@ public class ThreadService {
     public void drainTasks() {
         Runnable task;
         while ((task = mainThreadTasks.poll()) != null) {
-            task.run();
+            try {task.run();}
+            catch (Exception t) {
+                Logger.error("Exception in main thread task", t);
+            }
         }
     }
 

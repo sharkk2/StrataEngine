@@ -2,11 +2,16 @@ package org.sharkk2.sengine.core.systems.renderer;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
+import org.joml.Vector4i;
 import org.lwjgl.system.MemoryStack;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
+import org.sharkk2.sengine.core.classes.DataDrawer;
 import org.sharkk2.sengine.core.classes.GameObject;
 import org.sharkk2.sengine.core.classes.Scene;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.enums.*;
 import org.sharkk2.sengine.core.classes.exceptions.FrameBufferException;
 import org.sharkk2.sengine.core.classes.exceptions.RendererException;
@@ -58,7 +63,6 @@ public class Renderer {
     }
 
 
-
     public AntiAliasingMode AAMode = AntiAliasingMode.FXAA;
     private RenderMode renderingMode = RenderMode.MODE_ALL;
     private final Engine engine;
@@ -67,8 +71,9 @@ public class Renderer {
     private final ShaderService.SSBO boneMatrixSSBO;
     private final ShaderService.Shader objectShader;
     private final ShaderService.SSBO lightSSBO;
-    private final int dummyDepthTex;
-    private final int dummyDepthCubeTex;
+    private final Texture dummyDepthTex;
+    private final Texture dummyDepthCubeTex;
+    private final Matrix4f stupidAssIdentityMatrix = new Matrix4f();
 
     private boolean wireframe = false;
     private int lastRenderCount = 0;
@@ -86,18 +91,21 @@ public class Renderer {
     private final List<ModelComponent> eligibleAnimModels = new ArrayList<>();
 
     private Matrix4f[][] boneSets = new Matrix4f[32][];
-
+    public final int[] volIdx = new int[12];
+    public int volCount;
+    private boolean cameraAlert = false;
+    private DataDrawer lastFrameData;
 
 
     public Renderer(Engine engine) {
         this.engine = engine;
-        cameraUBO = engine.getShaderService().createUBO("camera", 0, 240);
+        cameraUBO = engine.getShaderService().createUBO("camera", 0, 272);
         fogUBO = engine.getShaderService().createUBO("fog", 1, 48);
         objectShader = engine.getShaderService().get("shaders/objectVert.glsl", "shaders/objectFrag.glsl");
         boneMatrixSSBO = engine.getShaderService().createSSBO("boneMatrices", BONE_SSBO_BINDING, INITIAL_BONE_CAPACITY * 64);
         lightSSBO = engine.getShaderService().createSSBO("lights", LIGHT_SSBO_BINDING, INITIAL_LIGHT_CAPACITY * LIGHT_STRUCT_BYTES);
-        dummyDepthTex = engine.getAssetLoader().loadEmptyDepthTexture(1, 1);
-        dummyDepthCubeTex = engine.getAssetLoader().loadEmptyDepthCubeTexture(1,1);
+        dummyDepthTex = engine.getAssetService().textures.loadEmptyDepthTexture(1, 1);
+        dummyDepthCubeTex = engine.getAssetService().textures.loadEmptyDepthCubeTexture(1,1);
         createFrameBuffer();
 
         registerPass(new GBufferPass(engine), false);
@@ -106,6 +114,8 @@ public class Renderer {
         registerPass(new LightingPass(engine), false);
         registerPass(new SkyPass(engine), false);
         registerPass(new ForwardPass(engine), false);
+        registerPass(new SSRPass(engine), false);
+        registerPass(new VolumetricPass(engine), false);
         registerPass(new BloomPass(engine), false);
         registerPass(new PostProcessingPass(engine));
     }
@@ -231,7 +241,7 @@ public class Renderer {
         if (scene == null) return;
         CameraComponent camera = scene.getPrimaryCamera();
         if (camera == null) return;
-        if (!camera.inFrustum(model.getOwner(), engine.getWindowAspectRatio(), model.bounds.boundingRadius) && engine.getIO("frustum_culling") && !model.getOwner().isDebuggingObject) return;
+        if (!camera.inFrustum(model.bounds) && engine.getIO("frustum_culling") && !model.getOwner().isDebuggingObject) return;
         if (model.getRenderMethod() == RenderMethod.RENDER_SKIP) return;
         glBindVertexArray(model.vao);
         objectShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
@@ -240,14 +250,17 @@ public class Renderer {
     }
 
     public void renderScene(Scene scene) {
-        engine.getDebugger().beginTimer();
+        Profiler.beginProfiling(scene.getName() + "_renderTime");
+        Profiler.beginProfiling(scene.getName() + "_rendererPreparationTime");
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         lastRenderCount = frameContext.renderCounter;
         CameraComponent camera = scene.getPrimaryCamera();
-        if (camera == null) {
+        if (camera == null && !cameraAlert) {
             Logger.warning("No active camera found");
+            cameraAlert = true;
             return;
         }
+        cameraAlert = false;
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
         frameContext.clear();
@@ -257,14 +270,16 @@ public class Renderer {
         frameContext.defaultStencilTexture = fbStencilTexture;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            FloatBuffer buf = stack.mallocFloat(60);
+            FloatBuffer buf = stack.mallocFloat(67);
             camera.getProjectionMatrix(engine.getWindowAspectRatio()).get(0, buf);
             camera.getViewMatrix().get(16, buf);
             camera.getViewMatrix().invert().get(32, buf);
-            camera.getOwner().transform.getPosition().get(48, buf);
+            camera.getProjectionMatrix(engine.getWindowAspectRatio()).invert().get(48, buf);
+            camera.getOwner().transform.getPosition().get(64, buf);
             cameraUBO.upload(buf);
         } // uploading cam ubo "each matrix is 16 floats (48 floats total), times 4 is 192 bytes" then a 3D vec for 3 floats "12 bytes" (totaling 208 bytes)
 
+        // !!!! DEPRECATED!!!!!!!
         Scene.Fog fog = scene.environment.fog;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ByteBuffer buf = stack.malloc(48);
@@ -311,7 +326,9 @@ public class Renderer {
             }
             eligibleAnimModels.add(model);
             if (model.castsShadow() && model.getDrawMode() != DrawMode.LINES) frameContext.shadowingModels.add(model);
-            if (engine.getIO("frustum_culling") && model.frustumCulled && !camera.inFrustum(model.getOwner(), engine.getWindowAspectRatio(), model.bounds.boundingRadius) && !model.getOwner().isDebuggingObject) continue;
+            if (engine.getIO("frustum_culling") && model.frustumCulled && !model.getOwner().isDebuggingObject) {
+                if (!camera.inFrustum(model.bounds)) continue;
+            }
             if (model.material.isTransparent()) {
                 frameContext.transparentForwardModels.add(model);
             } else {
@@ -321,10 +338,13 @@ public class Renderer {
         }
         uploadBoneMatrices(eligibleAnimModels, frameContext.animationBoneOffsets);
         renderQueue.clear();
-        frameContext.preparationTimeMs = engine.getDebugger().endTimer();
+        frameContext.preparationTimeMs = Profiler.endProfiling(scene.getName() + "_rendererPreparationTime");
         for (RenderPass pass : renderPasses) {pass.pass(frameContext);}
+        lastFrameData = new DataDrawer(frameContext.data);
+        Profiler.endProfiling(scene.getName() + "_renderTime");
     }
 
+    public DataDrawer getLastFrameData() {return lastFrameData;}
     public int getColorTexture() { return fbColorTexture; }
     public int getPassCount() {return renderPasses.size();}
     public RenderPass getRenderPass(String passname) {
@@ -408,8 +428,10 @@ public class Renderer {
         Arrays.fill(boneSets, 0, count, null);
     }
 
-    public void uploadLights(ShaderService.Shader shader, Vector3f sortPos, List<LightComponent> lights) {
+
+    public void uploadLight(ShaderService.Shader shader, Vector3f sortPos, List<LightComponent> lights) {
         // sorting to prioritize texture slots for closer lights
+        volCount = 0;
         lights.sort((a, b) -> {
             boolean aNull = a.getOwner() == null;
             boolean bNull = b.getOwner() == null;
@@ -428,8 +450,8 @@ public class Renderer {
         int cookieCap = bindless ? MAX_COOKIE_LIGHTS : FALLBACK_COOKIE_CAP;
         int shadowCap = bindless ? MAX_SHADOW_MAPS : FALLBACK_SHADOW_CAP;
 
-        long dummy2DHandle = bindless ? engine.getShaderService().makeBindless(dummyDepthTex).getHandle() : 0;
-        long dummyCubeHandle = bindless ? engine.getShaderService().makeBindless(dummyDepthCubeTex).getHandle() : 0;
+        long dummy2DHandle = bindless ? engine.getShaderService().makeBindless(dummyDepthTex.getID()).getHandle() : 0;
+        long dummyCubeHandle = bindless ? engine.getShaderService().makeBindless(dummyDepthCubeTex.getID()).getHandle() : 0;
 
         ByteBuffer buf = lightSSBO.beginUpload(liveCount * LIGHT_STRUCT_BYTES);
         int cookieSlot = 0;
@@ -439,10 +461,10 @@ public class Renderer {
             LightComponent light = lights.get(i);
             Vector3f pos = light.getOwner().transform.getPosition();
             Vector3f off = light.offset;
-
+            if (light.volumetricScale > 0f && volCount < volIdx.length) volIdx[volCount++] = i;
             boolean isSpot = light.getType() == LightComponent.LightType.SPOT_LIGHT;
 
-            boolean wantsCookie = isSpot && light.lightCookieTex != -1;
+            boolean wantsCookie = isSpot && light.lightCookieTex.getID() != -1;
             boolean boundCookie = wantsCookie && cookieSlot < cookieCap;
             boolean boundShadow = light.castShadow && shadowsEnabled && shadowSlot < shadowCap;
 
@@ -459,17 +481,17 @@ public class Renderer {
             buf.putInt(boundCookie ? 1 : 0);
             buf.putInt(boundCookie ? cookieSlot : -1);
             buf.putInt(boundShadow ? shadowSlot : -1);
-            buf.putInt(0).putInt(0).putInt(0);
+            buf.putFloat(light.volumetricScale).putInt(0).putInt(0);
 
-            // Only spot lights need a light-space matrix, pooint lights compute their shadow depth in the shader from position + range instead
-            Matrix4f lsMat = (boundShadow && isSpot) ? light.calcLightSpace() : new Matrix4f();
+            // Only spot lights need a light-space matrix, point lights compute their shadow depth in the shader from position + range instead
+            Matrix4f lsMat = (boundShadow && isSpot) ? light.calcLightSpace() : stupidAssIdentityMatrix;
             buf.putFloat(lsMat.m00()).putFloat(lsMat.m01()).putFloat(lsMat.m02()).putFloat(lsMat.m03());
             buf.putFloat(lsMat.m10()).putFloat(lsMat.m11()).putFloat(lsMat.m12()).putFloat(lsMat.m13());
             buf.putFloat(lsMat.m20()).putFloat(lsMat.m21()).putFloat(lsMat.m22()).putFloat(lsMat.m23());
             buf.putFloat(lsMat.m30()).putFloat(lsMat.m31()).putFloat(lsMat.m32()).putFloat(lsMat.m33());
 
             if (boundCookie) {
-                bindTexture(shader, light.lightCookieTex, cookieSlot, bindless, true);
+                bindTexture(shader, light.lightCookieTex.getID(), cookieSlot, bindless, true);
                 cookieSlot++;
             }
             if (boundShadow) {
@@ -491,6 +513,7 @@ public class Renderer {
         }
 
         lightSSBO.endUpload();
+
         shader.setInt("lightCount", liveCount);
     }
 
@@ -499,8 +522,7 @@ public class Renderer {
             shader.setBindlessTexture("shadowTextures[" + slot + "]", dummyHandle);
         } else {
             int unit = SHADOW_TEX_UNIT_BASE + slot;
-            glActiveTexture(GL_TEXTURE0 + unit);
-            glBindTexture(GL_TEXTURE_2D, dummyDepthTex);
+            dummyDepthTex.bind(unit);
             shader.setInt(SHADOW_TEX_UNIFORMS[slot], unit);
         }
     }
@@ -510,8 +532,7 @@ public class Renderer {
             shader.setBindlessTexture("shadowCubeTextures[" + slot + "]", dummyHandle);
         } else {
             int unit = SHADOW_CUBE_TEX_UNIT_BASE + slot;
-            glActiveTexture(GL_TEXTURE0 + unit);
-            glBindTexture(GL_TEXTURE_CUBE_MAP, dummyDepthCubeTex);
+            dummyDepthCubeTex.bind(unit);
             shader.setInt(SHADOW_CUBE_TEX_UNIFORMS[slot], unit);
         }
     }
@@ -585,4 +606,29 @@ public class Renderer {
         return engine.getValue("res_width") / engine.getValue("res_height");
     }
 
+    private int readFbo = -1;
+    public GameObject getObjectAt(int x, int y, float viewW, float viewH) {
+        float gHeight = engine.getValue("res_height");
+        float gWidth = engine.getValue("res_width");
+        int gx = (int) (x / viewW * gWidth);
+        int gy = (int) (gHeight - 1 - (y / viewH * gHeight));
+        gx = (int) Math.clamp(gx, 0, gWidth - 1);
+        gy = (int) Math.clamp(gy, 0, gHeight - 1);
+        Scene scene = engine.getSceneManager().getActiveScene();
+        if (scene == null) return null;
+        if (readFbo == -1) readFbo = glGenFramebuffers();
+        int prevFbo = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        int prevBuf = glGetInteger(GL_READ_BUFFER);
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, lastFrameData.getValueNumber("gbuffer.gIds").intValue(), 0);
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+
+        int[] px = new int[1];
+        glReadPixels(gx, gy, 1, 1, GL_RED_INTEGER, GL_UNSIGNED_INT, px);
+
+        glReadBuffer(prevBuf);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, prevFbo);
+        return scene.getObject(px[0]);
+    }
 }

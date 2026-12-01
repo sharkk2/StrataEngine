@@ -5,10 +5,12 @@ layout (location = 1) out vec3 gNormal;
 layout (location = 2) out vec4 gAlbedo;
 layout (location = 3) out vec4 gMaterial;
 layout (location = 4) out vec3 gEmissive;
+layout (location = 5) out uint gId;
 
 flat in vec3 iAlbedo;
 flat in vec3 iEmissive;
 flat in vec4 iERMO_Material;
+flat in uint iObjId;
 
 in vec3 FragPos;
 in vec2 TexCoords;
@@ -36,6 +38,7 @@ uniform sampler2D opacityTex;
 
 uniform sampler2D aoTex;
 uniform int isPackedORM;
+uniform int objId;
 
 uniform int useAlbedoTex;
 uniform int useMetalnessTex;
@@ -49,6 +52,7 @@ layout(std140, binding = 0) uniform Camera {
     mat4 projection;
     mat4 view;
     mat4 inverseView;
+    mat4 inverseProj;
     vec3 cameraPos;
 };
 
@@ -112,4 +116,5 @@ void main() {
     gAlbedo = mat_albedo;
     gMaterial = vec4(mat_metalness, mat_roughness, mat_ao, emissiveStrength);
     gEmissive = mat_emissive * emissiveStrength;
+    gId = uInstanced == 1? iObjId : objId;
 }

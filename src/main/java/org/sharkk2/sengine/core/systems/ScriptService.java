@@ -3,6 +3,7 @@ package org.sharkk2.sengine.core.systems;
 import org.luaj.vm2.LuaError;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
 import org.sharkk2.sengine.core.systems.lua.LuaInstance;
 import org.sharkk2.sengine.core.systems.lua.LuaScript;
 import org.sharkk2.sengine.core.systems.components.ScriptComponent;
@@ -17,6 +18,7 @@ public class ScriptService {
 
 
     public void executeComponents() {
+        Profiler.beginProfiling("sComps_lua");
         for (ScriptComponent scriptComponent : engine.getComponentRegistry().getComponents(ScriptComponent.class)) {
             try {
                 if (engine.getTotalFrameCount() - scriptComponent.lastRunFrame >= scriptComponent.runFrameInterval) {
@@ -28,6 +30,8 @@ public class ScriptService {
                 Logger.error("Failed to run script for (" + scriptComponent.getOwner().id + "): " + e.getMessage());
             }
         }
+        Profiler.endProfiling("sComps_lua");
+
     }
 
     public boolean execute(LuaInstance instance) {

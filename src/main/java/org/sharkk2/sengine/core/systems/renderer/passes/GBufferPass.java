@@ -3,7 +3,9 @@ package org.sharkk2.sengine.core.systems.renderer.passes;
 import org.lwjgl.BufferUtils;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.classes.Material;
 import org.sharkk2.sengine.core.classes.enums.DrawMode;
+import org.sharkk2.sengine.core.classes.enums.MaterialTexture;
 import org.sharkk2.sengine.core.classes.enums.TextureSlot;
 import org.sharkk2.sengine.core.classes.exceptions.FrameBufferException;
 import org.sharkk2.sengine.core.systems.ShaderService;
@@ -28,11 +30,24 @@ public class GBufferPass extends RenderPass {
     private int gMaterial;
     private int gEmissive;
     private int gDepth;
+    private int gIds;
     private int width, height;
     private final ShaderService.Shader gBufferShader;
     private final ShaderService.Shader gBufferDepthShader;
     private final Batcher batcher = new Batcher();
     private FloatBuffer instanceData;
+    private final int[] colorAttachments = new int[]{
+            GL_COLOR_ATTACHMENT0,
+            GL_COLOR_ATTACHMENT1,
+            GL_COLOR_ATTACHMENT2,
+            GL_COLOR_ATTACHMENT3,
+            GL_COLOR_ATTACHMENT4,
+            GL_COLOR_ATTACHMENT5
+    };
+    private final int[] noAttachments = new int[]{};
+    private int boundVao = -1;
+    private int lastInstanced = -1;
+    private Material lastMat = null;
 
     public GBufferPass(Engine engine) {
         super(engine, "gbuffer_Pass");
@@ -73,7 +88,7 @@ public class GBufferPass extends RenderPass {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gAlbedo, 0);
 
-        // RGBA8: R metalness, G roughness, B AO, A emissive strength
+        // RGBA8: R metalness, G roughness, B AO, A emissive strength (B will represent emissive instead soon)
         gMaterial = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, gMaterial);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
@@ -89,13 +104,14 @@ public class GBufferPass extends RenderPass {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D, gEmissive, 0);
 
-        glDrawBuffers(new int[]{
-                GL_COLOR_ATTACHMENT0,
-                GL_COLOR_ATTACHMENT1,
-                GL_COLOR_ATTACHMENT2,
-                GL_COLOR_ATTACHMENT3,
-                GL_COLOR_ATTACHMENT4
-        });
+        gIds = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D, gIds);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, width, height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT5, GL_TEXTURE_2D, gIds, 0);
+
+        glDrawBuffers(colorAttachments);
 
         gDepth = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, gDepth);
@@ -114,6 +130,12 @@ public class GBufferPass extends RenderPass {
     }
 
 
+    private void resetState() {
+        boundVao = -1;
+        lastInstanced = -1;
+        lastMat = null;
+    }
+
     private void drawElements(ModelComponent model, int instanceCount) {
         int mode = model.getDrawMode() == DrawMode.TRIANGLES && !engine.getRenderer().wireframeEnabled() ? GL_TRIANGLES : GL_LINES;
         if (instanceCount > 0) {
@@ -125,17 +147,27 @@ public class GBufferPass extends RenderPass {
 
     private void drawGDepthModel(ModelComponent model, int instanceCount, FrameContext ctx) {
 
-        glBindVertexArray(model.vao);
-        gBufferDepthShader.setInt("uInstanced", instanceCount > 0 ? 1 : 0);
-        gBufferDepthShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
-        gBufferDepthShader.setVec3("uAlbedo", model.material.albedo);
-        gBufferDepthShader.setFloat("uOpacity", model.material.opacity);
-        gBufferDepthShader.setFloat("uAlphaMaskThreshold", model.material.alphaMaskThreshold);
-        gBufferDepthShader.setInt("uAlphaCutout", model.material.alphaCutout ? 1 : 0);
-        int unit = 0;
-        unit = engine.getRenderer().bindTexture2D(gBufferDepthShader, TextureSlot.ALBEDO, model.material.getAlbedoTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(gBufferDepthShader,TextureSlot.OPACITY, model.material.getOpacityTexture(), unit);
-        engine.getRenderer().bindTexture2D(gBufferDepthShader,TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture(), unit);
+        if (model.vao != boundVao) {
+            glBindVertexArray(model.vao);
+            boundVao = model.vao;
+        }
+        int inst = instanceCount > 0 ? 1 : 0;
+        if (inst != lastInstanced) {
+            gBufferDepthShader.setInt("uInstanced", inst);
+            lastInstanced = inst;
+        }
+        if (inst == 0) gBufferDepthShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
+        if (model.material != lastMat) {
+            lastMat = model.material;
+            gBufferDepthShader.setVec3("uAlbedo", model.material.albedo);
+            gBufferDepthShader.setFloat("uOpacity", model.material.opacity);
+            gBufferDepthShader.setFloat("uAlphaMaskThreshold", model.material.alphaMaskThreshold);
+            gBufferDepthShader.setInt("uAlphaCutout", model.material.alphaCutout ? 1 : 0);
+            int unit = 0;
+            unit = engine.getRenderer().bindTexture2D(gBufferDepthShader, TextureSlot.ALBEDO, model.material.getAlbedoTexture().getID(), unit);
+            unit = engine.getRenderer().bindTexture2D(gBufferDepthShader,TextureSlot.OPACITY, model.material.getOpacityTexture().getID(), unit);
+            engine.getRenderer().bindTexture2D(gBufferDepthShader,TextureSlot.ALPHA_MASK, model.material.getAlphaMaskTexture().getID(), unit);
+        }
         int boffset = ctx.animationBoneOffsets.get(model);
         if (boffset >= 0) {
             gBufferDepthShader.setInt("uSkinned", 1);
@@ -144,32 +176,41 @@ public class GBufferPass extends RenderPass {
             gBufferDepthShader.setInt("uSkinned", 0);
         }
         drawElements(model, instanceCount);
-        glBindVertexArray(0);
     }
 
     private void drawGModel(ModelComponent model, int instanceCount, FrameContext ctx) {
-        glBindVertexArray(model.vao);
-        gBufferShader.setInt("uInstanced", instanceCount > 0 ? 1 : 0);
-        gBufferShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
-        gBufferShader.setVec3("uAlbedo", model.material.albedo);
-        gBufferShader.setFloat("uMetalness", model.material.metalness);
-        gBufferShader.setFloat("uRoughness", model.material.roughness);
-        gBufferShader.setVec3("uEmissive", model.material.emissive);
-        gBufferShader.setFloat("uEmissiveStrength", model.material.emissiveStrength);
-        gBufferShader.setFloat("uOpacity", model.material.opacity);
-        boolean isPacked = (model.material.getRoughnessTexture() == model.material.getMetalnessTexture()) && (model.material.getRoughnessTexture() != -1);
-        gBufferShader.setInt("isPackedORM", isPacked ? 1 : 0);
-        int unit = 0;
-
-        unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.ALBEDO, model.material.getAlbedoTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.ROUGHNESS, model.material.getRoughnessTexture(), unit);
-        if (!isPacked) {
-            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.METALNESS, model.material.getMetalnessTexture(), unit);
+        if (model.vao != boundVao) {
+            glBindVertexArray(model.vao);
+            boundVao = model.vao;
         }
-        unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.NORMAL, model.material.getNormalTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.EMISSIVE, model.material.getEmissiveTexture(), unit);
-        unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.AO, model.material.getAoTexture(), unit);
-        engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.OPACITY, model.material.getOpacityTexture(), unit);
+        int inst = instanceCount > 0 ? 1 : 0;
+        if (inst != lastInstanced) {
+            gBufferShader.setInt("uInstanced", inst);
+            lastInstanced = inst;
+        }
+        if (inst == 0) gBufferShader.setMat4("uModel", model.getOwner().transform.calculateWorldMatrix());
+        if (model.material != lastMat) {
+            lastMat = model.material;
+            gBufferShader.setVec3("uAlbedo", model.material.albedo);
+            gBufferShader.setFloat("uMetalness", model.material.metalness);
+            gBufferShader.setFloat("uRoughness", model.material.roughness);
+            gBufferShader.setVec3("uEmissive", model.material.emissive);
+            gBufferShader.setFloat("uEmissiveStrength", model.material.emissiveStrength);
+            gBufferShader.setFloat("uOpacity", model.material.opacity);
+            boolean isPacked = (model.material.getRoughnessTexture() == model.material.getMetalnessTexture()) && (model.material.getRoughnessTexture().getID() != -1);
+            gBufferShader.setInt("isPackedORM", isPacked ? 1 : 0);
+            int unit = 0;
+
+            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.ALBEDO, model.material.getAlbedoTexture().getID(), unit);
+            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.ROUGHNESS, model.material.getRoughnessTexture().getID(), unit);
+            if (!isPacked) {
+                unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.METALNESS, model.material.getMetalnessTexture().getID(), unit);
+            }
+            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.NORMAL, model.material.getNormalTexture().getID(), unit);
+            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.EMISSIVE, model.material.getEmissiveTexture().getID(), unit);
+            unit = engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.AO, model.material.getAoTexture().getID(), unit);
+            engine.getRenderer().bindTexture2D(gBufferShader,TextureSlot.OPACITY, model.material.getOpacityTexture().getID(), unit);
+        }
         int boffset = ctx.animationBoneOffsets.get(model);
         if (boffset >= 0) {
             gBufferShader.setInt("uSkinned", 1);
@@ -177,8 +218,8 @@ public class GBufferPass extends RenderPass {
         } else {
             gBufferShader.setInt("uSkinned", 0);
         }
+        gBufferShader.setInt("objId", model.getOwner().id);
         drawElements(model, instanceCount);
-        glBindVertexArray(0);
     }
 
     private void drawGBatch(List<ModelComponent> models, boolean depthOnly, FrameContext ctx) {
@@ -205,6 +246,7 @@ public class GBufferPass extends RenderPass {
             instanceData.put(base + 27, model.material.alphaCutout ? 1 : 0);
             Integer boffset = ctx.animationBoneOffsets.get(model);
             instanceData.put(base + 28, Float.intBitsToFloat(boffset != null ? boffset : -1));
+            instanceData.put(base + 29, Float.intBitsToFloat(model.getOwner().id));
         }
         instanceData.limit(floats);
 
@@ -217,7 +259,6 @@ public class GBufferPass extends RenderPass {
 
     @Override
     protected void onPass(FrameContext frameContext) {
-        if (engine.getInputService().isKeyPressed(GLFW_KEY_I)) engine.setIO("instancing", !engine.getIO("instancing"));
         frameContext.data.setValue("gbuffer.fbo", fbo);
         frameContext.data.setValue("gbuffer.position", gPosition);
         frameContext.data.setValue("gbuffer.normal", gNormal);
@@ -225,6 +266,7 @@ public class GBufferPass extends RenderPass {
         frameContext.data.setValue("gbuffer.material", gMaterial);
         frameContext.data.setValue("gbuffer.emissive", gEmissive);
         frameContext.data.setValue("gbuffer.depth", gDepth);
+        frameContext.data.setValue("gbuffer.gIds", gIds);
         if (engine.getIO("instancing")) batcher.group(frameContext.deferredModels);
         glViewport(0, 0, width, height);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -240,10 +282,11 @@ public class GBufferPass extends RenderPass {
         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
 
         // depth only prepass
-        glDrawBuffers(new int[]{});
+        glDrawBuffers(noAttachments);
         glDepthFunc(GL_LESS);
         glDepthMask(true);
         gBufferDepthShader.use();
+        resetState();
         if (engine.getIO("instancing")) {
             for (ModelComponent model : batcher.getUnbatched()) drawGDepthModel(model, 0, frameContext);
             for (List<ModelComponent> list : batcher.getBatches().values()) drawGBatch(list, true, frameContext);
@@ -253,16 +296,11 @@ public class GBufferPass extends RenderPass {
 
 
         // color pass
-        glDrawBuffers(new int[]{
-                GL_COLOR_ATTACHMENT0,
-                GL_COLOR_ATTACHMENT1,
-                GL_COLOR_ATTACHMENT2,
-                GL_COLOR_ATTACHMENT3,
-                GL_COLOR_ATTACHMENT4
-        });
+        glDrawBuffers(colorAttachments);
         glDepthFunc(GL_EQUAL);
         glDepthMask(false);
         gBufferShader.use();
+        resetState();
         if (engine.getIO("instancing")) {
             for (ModelComponent model : batcher.getUnbatched()) {
                 drawGModel(model, 0, frameContext);
@@ -281,6 +319,9 @@ public class GBufferPass extends RenderPass {
 
         }
 
+        glBindVertexArray(0);
+        resetState();
+
         glDepthFunc(GL_LESS);
         glDepthMask(true);
         glStencilMask(0x00);
@@ -291,6 +332,9 @@ public class GBufferPass extends RenderPass {
         glBindFramebuffer(GL_FRAMEBUFFER, frameContext.defaultFrameBuffer);
     }
 
+
+
+
     @Override
     protected void onDestroy() {
         glDeleteFramebuffers(fbo);
@@ -300,6 +344,7 @@ public class GBufferPass extends RenderPass {
         glDeleteTextures(gMaterial);
         glDeleteTextures(gEmissive);
         glDeleteTextures(gDepth);
+        glDeleteBuffers(gIds);
     }
 
     @Override

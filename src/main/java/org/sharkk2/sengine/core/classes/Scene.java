@@ -4,6 +4,7 @@ import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
 import org.sharkk2.sengine.core.classes.enums.FogMode;
 import org.sharkk2.sengine.core.classes.enums.ShadowQuality;
 import org.sharkk2.sengine.core.classes.enums.SkyMode;
@@ -20,8 +21,9 @@ import org.sharkk2.sengine.core.systems.lua.LuaScript;
 import java.util.*;
 
 public abstract class Scene {
-    protected final Map<UUID, GameObject> objects = new HashMap<>();
+    protected final Map<Integer, GameObject> objects = new HashMap<>();
     private final Map<String, List<GameObject>> nameIndex = new HashMap<>();
+    private final Map<Integer, GameObject> idIndex = new HashMap<>();
     public final UUID id = UUID.randomUUID();
     public final Engine engine;
     protected final String name;
@@ -29,7 +31,7 @@ public abstract class Scene {
     public Environment environment = new Environment();
     public long sceneLoadTimeMillis;
     private final ArrayDeque<GameObject> toAddQueue = new ArrayDeque<>();
-    private final ArrayDeque<UUID> toRemoveQueue = new ArrayDeque<>();
+    private final ArrayDeque<Integer> toRemoveQueue = new ArrayDeque<>();
     private final Map<String, List<GameObject>> tags = new HashMap<>();
     private final Map<String, LuaInstance> scripts = new HashMap<>();
     public final DataDrawer values = new DataDrawer();
@@ -59,11 +61,11 @@ public abstract class Scene {
     public static class Sky {
         public boolean enabled = true;
         private SkyMode mode = SkyMode.PROCEDURAL;
-        private int cubemapTex = -1;
+        private Texture cubemapTex = Texture.emptyTexture();
         /**Effective only in procedural mode*/
         public boolean showMoon = true;
         /**Effective only in procedural mode*/
-        public int moonTexture = -1;
+        public Texture moonTexture = Texture.emptyTexture();
         /**Effective only in procedural mode*/
         public boolean showSun = true;
         /**Effective only in procedural mode*/
@@ -86,10 +88,10 @@ public abstract class Scene {
 
 
         public SkyMode getMode() {return mode;}
-        public int getCubemapTex() {return cubemapTex;}
+        public Texture getCubemapTex() {return cubemapTex;}
         public void makeProcedural() {mode = SkyMode.PROCEDURAL;}
-        public void makeCubeMapped(int cubemapTex) {
-            if (cubemapTex < 0) return;
+        public void makeCubeMapped(Texture cubemapTex) {
+            if (cubemapTex.getID() < 0) return;
             this.cubemapTex = cubemapTex;
             this.mode = SkyMode.CUBEMAP;
         }
@@ -118,8 +120,8 @@ public abstract class Scene {
         public boolean castShadow = true;
         public final CascadedShadowMap shadowMap = new CascadedShadowMap(ShadowQuality.HIGH, 3);
         public float shadowNormalBias = 2.55f;
+        public float volumetricScale = 0.25f;
         public boolean enabled = true;
-
         public void calcCascades(Engine engine) {
             CameraComponent cam = engine.getSceneManager().getActiveScene().getPrimaryCamera();
             float aspect = engine.getRenderer().getAspectRatio();
@@ -162,18 +164,21 @@ public abstract class Scene {
 
 
     public final void tick() {
+        Profiler.beginProfiling(name + "_tick");
         if (!loaded || frozen) return;
         while (!toAddQueue.isEmpty()){
             GameObject qo = toAddQueue.pop();
             GameObject previous = objects.put(qo.id, qo);
             if (previous != null) unindexName(previous);
             indexName(qo);
+            indexSubtree(qo);
         }
 
         while (!toRemoveQueue.isEmpty()) {
-            UUID uid = toRemoveQueue.pop();
+            int uid = toRemoveQueue.pop();
             GameObject removed = objects.remove(uid);
             if (removed != null) unindexName(removed);
+            // adopt() queues a removal for a root that then gets a parent, and it's still in the scene so we shouldn't unindex it
         }
 
         for (GameObject object : objects.values()) {object.update();}
@@ -181,6 +186,8 @@ public abstract class Scene {
             engine.getScriptService().execute(ls);
         }
         onTick();
+        Profiler.endProfiling(name + "_tick");
+
     }
 
 
@@ -191,6 +198,7 @@ public abstract class Scene {
         for (GameObject object : objects.values()) {object.destroy();}
         objects.clear();
         nameIndex.clear();
+        idIndex.clear();
         environment.globalLight.shadowMap.cleanup();
         scripts.clear();
         values.destroy();
@@ -204,6 +212,8 @@ public abstract class Scene {
         GameObject previous = objects.put(object.id, object);
         if (previous != null) unindexName(previous);
         indexName(object);
+        indexSubtree(object);
+
     }
 
     public int objectCount() {return objects.size();}
@@ -216,7 +226,10 @@ public abstract class Scene {
         for (GameObject go : objcts) addObject(go);
     }
 
-    public GameObject getObject(UUID id) {return objects.get(id);}
+    public GameObject getObject(int id) { return idIndex.get(id); }
+    public boolean isIndexed(GameObject go) { return idIndex.containsKey(go.id); }
+
+
 
     public List<GameObject> getObjectsByName(String name) {
         List<GameObject> bucket = nameIndex.get(name);
@@ -230,13 +243,16 @@ public abstract class Scene {
 
     public void removeObject(GameObject object) {removeObject(object.id);}
 
-    public GameObject removeObject(UUID id) {
+    public GameObject removeObject(int id) {
         if (isLoaded()) {
             toRemoveQueue.add(id);
             return objects.get(id);
         }
         GameObject removed = objects.remove(id);
-        if (removed != null) unindexName(removed);
+        if (removed != null) {
+            unindexName(removed);
+            if (removed.parent == null) unindexSubtree(removed);
+        }
         return removed;
     }
 
@@ -244,11 +260,11 @@ public abstract class Scene {
         for (GameObject go : objs) {removeObject(go);}
     }
 
-    public void removeObjects(UUID[] ids) {
-        for (UUID uuid : ids) {removeObject(uuid);}
+    public void removeObjects(int[] ids) {
+        for (int id : ids) {removeObject(id);}
     }
 
-    public boolean containsObject(UUID id) {
+    public boolean containsObject(int id) {
         return objects.containsKey(id);
     }
 
@@ -298,6 +314,9 @@ public abstract class Scene {
         bucket.remove(object);
         if (bucket.isEmpty()) nameIndex.remove(object.getName());
     }
+
+    void indexSubtree(GameObject root) {root.cascade(o -> idIndex.put(o.id, o));}
+    void unindexSubtree(GameObject root) {root.cascade(o -> idIndex.remove(o.id));}
 
     public Engine getEngine() {return engine;}
     public String getName() {return name;}

@@ -5,15 +5,18 @@ import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.classes.enums.TransformEvent;
 import org.sharkk2.sengine.core.classes.exceptions.ValueException;
+import org.sharkk2.sengine.core.systems.components.ModelComponent;
 
 import java.lang.Math;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 public class GameObject {
+    private static final AtomicInteger counter = new AtomicInteger();
     private final Engine engine;
     private final Map<Class<? extends Component>, Component> components = new HashMap<>();
-    public final UUID id = UUID.randomUUID();
+    public final int id;
     private String name = "GameObject";
     public Transform transform = new Transform();
     public GameObject parent;
@@ -23,12 +26,16 @@ public class GameObject {
 
     public GameObject(Engine engine) {
         this.engine = engine;
+        id = counter.incrementAndGet();
     }
 
     public void addChild(GameObject child) {
         child.parent = this;
         children.add(child);
-
+        if (engine.getSceneManager().isSceneRunning()) {
+            Scene scene = engine.getSceneManager().getActiveScene();
+            if (scene.isIndexed(this)) scene.indexSubtree(child);
+        }
     }
 
     public GameObject getParent() {
@@ -42,9 +49,12 @@ public class GameObject {
         if (!children.contains(child)) Logger.error("GameObject " + child.getName() + " is not a direct-child of " + name);
         child.parent = null;
         children.remove(child);
-        if (engine.getSceneManager().isSceneRunning() && orphan) {
-            engine.getSceneManager().getActiveScene().addObject(child);
+        if (engine.getSceneManager().isSceneRunning()) {
+            Scene scene = engine.getSceneManager().getActiveScene();
+            if (orphan) scene.addObject(child);
+            else scene.unindexSubtree(child);
         }
+
     }
 
     public void removeChild(GameObject child) {
@@ -323,7 +333,8 @@ public class GameObject {
     public int getComponentCount() {return components.size();}
 
     public void detachComponent(Component component) {
-        components.remove(component.getClass()); component.onDetach();
+        components.remove(component.getClass());
+        component.onDetach();
     }
 
     public boolean hasComponent(Class<? extends Component> component) {return components.containsKey(component);}
@@ -341,7 +352,10 @@ public class GameObject {
         components.forEach((aClass, component) -> component.onDetach());
         components.clear();
         cascade((obj) -> {
-            for (Component c : obj.getComponents()) {c.onDetach();}
+            for (Component c : obj.getComponents()) {
+                c.onDetach();
+                c.onDestroy();
+            }
         });
         children.clear();
         if (removeFromScene && engine.getSceneManager().isSceneRunning()) {

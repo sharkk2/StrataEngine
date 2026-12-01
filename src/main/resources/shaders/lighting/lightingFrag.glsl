@@ -32,6 +32,7 @@ layout(std140, binding = 0) uniform Camera {
     mat4 projection;
     mat4 view;
     mat4 inverseView;
+    mat4 inverseProj;
     vec3 cameraPos;
 };
 
@@ -57,6 +58,7 @@ struct Light {
     int hasCookie;
     int cookieSlot;
     int shadowSlot;
+    float volumetricScale;
     mat4 lightSpaceMatrix;
 };
 

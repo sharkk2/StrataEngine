@@ -47,7 +47,7 @@ public class ShadowPass extends RenderPass {
     private final FrustumIntersection[] cascadeFrustums = new FrustumIntersection[8];
 
 
-    private static final Comparator<ModelComponent> DRAW_ORDER = Comparator.comparingInt((ModelComponent m) -> m.vao).thenComparingInt(m -> m.material.getAlbedoTexture());
+    private static final Comparator<ModelComponent> DRAW_ORDER = Comparator.comparingInt((ModelComponent m) -> m.vao).thenComparingInt(m -> m.material.getAlbedoTexture().getID());
 
     private final ShaderService.Shader depthShader;
     private final ShaderService.Shader cubeDepthShader;
@@ -97,8 +97,8 @@ public class ShadowPass extends RenderPass {
         shader.setFloat("uOpacity", model.material.opacity);
 
 
-        engine.getRenderer().bindTexture2D(shader, TextureSlot.ALBEDO, model.material.getAlbedoTexture(), 4);
-        engine.getRenderer().bindTexture2D(shader, TextureSlot.OPACITY, model.material.getOpacityTexture(), 5);
+        engine.getRenderer().bindTexture2D(shader, TextureSlot.ALBEDO, model.material.getAlbedoTexture().getID(), 4);
+        engine.getRenderer().bindTexture2D(shader, TextureSlot.OPACITY, model.material.getOpacityTexture().getID(), 5);
 
         int boffset = ctx.animationBoneOffsets.get(model);
         if (boffset >= 0) {
@@ -220,7 +220,7 @@ public class ShadowPass extends RenderPass {
     @Override
     protected void onPass(FrameContext frameContext) {
         if (!engine.getIO("shadows") || engine.getRenderer().wireframeEnabled()) return;
-
+        // todo: split the opaque and non-opaque casters to run through different fragment shaders
         frameContext.shadowingModels.sort(DRAW_ORDER);
 
         Scene.GlobalSceneLight gsl = frameContext.scene.environment.globalLight;

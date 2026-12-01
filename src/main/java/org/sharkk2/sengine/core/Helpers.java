@@ -12,14 +12,17 @@ import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.classes.Bounds;
 import org.sharkk2.sengine.core.classes.GameObject;
 import org.sharkk2.sengine.core.systems.components.CameraComponent;
+import org.sharkk2.sengine.core.systems.components.ModelComponent;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.lwjgl.opengl.GL11.*;
@@ -92,6 +95,34 @@ public class Helpers {
 
         }
 
+    }
+
+    public static Vector3f readTextureFirstColor(int glId) {
+        glBindTexture(GL_TEXTURE_2D, glId);
+
+        int w = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH);
+        int h = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
+        int lastLevel = (int) Math.floor(Math.log(Math.max(w, h)) / Math.log(2));
+
+        FloatBuffer px = BufferUtils.createFloatBuffer(4);
+        glGetTexImage(GL_TEXTURE_2D, lastLevel, GL_RGBA, GL_FLOAT, px);
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        return new Vector3f(px.get(0), px.get(1), px.get(2));
+    }
+
+    public static void centerPivotPoint(GameObject object, boolean preserveTransform) {
+        // i spent a lot of time here just to realize that the pivot point should be in objedt space
+
+        Matrix4f invObjWorld = object.transform.calculateWorldMatrix().invert();
+        List<Vector3f> points = new ArrayList<>();
+
+        object.cascade(ModelComponent.class, mc -> points.add(invObjWorld.transformPosition(new Vector3f(mc.bounds.worldCenter))));
+
+        if (!points.isEmpty()) {
+            Vector3f center = Helpers.calculateCenter(points.toArray(new Vector3f[0]));
+            object.transform.setPivotPoint(center);
+        }
     }
 
     public static Path resolveClasspathFile(String classpathRelative) {
@@ -184,4 +215,46 @@ public class Helpers {
         }
         return false;
     }
+
+    public static float[] tileUVs(float[] baseUVs, float width, float height, float textureWorldSize) {
+        float uScale = width / textureWorldSize;
+        float vScale = height / textureWorldSize;
+        float[] scaled = new float[baseUVs.length];
+        for (int i = 0; i < baseUVs.length; i += 2) {
+            scaled[i] = baseUVs[i] * uScale;
+            scaled[i + 1] = baseUVs[i + 1] * vScale;
+        }
+        return scaled;
+    }
+
+    public static float[] tileCubeUVs(float[] baseUVs, float width, float height, float depth, float textureWorldSize) {
+        float[] scaled = new float[baseUVs.length];
+
+        float widthScale = width / textureWorldSize;
+        float heightScale = height / textureWorldSize;
+        float depthScale = depth / textureWorldSize;
+
+        float[][] faceScales = {
+                {widthScale, heightScale}, // Front
+                {widthScale, heightScale}, // Back
+                {depthScale, heightScale}, // Left
+                {depthScale, heightScale}, // Right
+                {widthScale, depthScale},  // Top
+                {widthScale, depthScale},  // Bottom
+        };
+
+        for (int face = 0; face < 6; face++) {
+            float uScale = faceScales[face][0];
+            float vScale = faceScales[face][1];
+
+            for (int vert = 0; vert < 4; vert++) {
+                int i = (face * 4 + vert) * 2;
+                scaled[i] = baseUVs[i] * uScale;
+                scaled[i + 1] = baseUVs[i + 1] * vScale;
+            }
+        }
+
+        return scaled;
+    }
+
 }

@@ -39,8 +39,7 @@ public class SkyPass extends RenderPass {
 
         shader.setInt("useCubeTex", 0);
         if (sky.getMode() == SkyMode.CUBEMAP) {
-            glActiveTexture(GL_TEXTURE28);
-            glBindTexture(GL_TEXTURE_CUBE_MAP, sky.getCubemapTex());
+            sky.getCubemapTex().bind(28);
             shader.setInt("cubeTex", 28);
             shader.setInt("useCubeTex", 1);
         } else {
@@ -48,10 +47,9 @@ public class SkyPass extends RenderPass {
             shader.setInt("dayTimeEffective", sky.dayTimeEffect ? 1:0);
             shader.setInt("showSun", sky.showSun ? 1:0);
             shader.setInt("showMoon", sky.showMoon ? 1:0);
-            shader.setInt("useMoonTex", sky.moonTexture > 0 ? 1:0);
-            if (sky.moonTexture > 0) {
-                glActiveTexture(GL_TEXTURE29);
-                glBindTexture(GL_TEXTURE_2D, sky.moonTexture);
+            shader.setInt("useMoonTex", sky.moonTexture.getID() > 0 ? 1:0);
+            if (sky.moonTexture.getID() > 0) {
+                sky.moonTexture.bind(29);
                 shader.setInt("moonTex", 29);
             }
             shader.setInt("showStars", sky.stars ? 1:0);

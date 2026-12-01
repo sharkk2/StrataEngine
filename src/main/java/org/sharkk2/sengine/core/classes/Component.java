@@ -11,6 +11,7 @@ public abstract class Component {
     /**Component gets unregistered from the Engine's `ComponentRegistry` after this is triggered*/
     protected abstract void onObjectDetach();
     protected abstract void onUpdate();
+    protected abstract void onDestroy();
     public abstract Component copy();
 
 

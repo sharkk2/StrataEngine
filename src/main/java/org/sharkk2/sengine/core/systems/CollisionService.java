@@ -20,19 +20,19 @@ public class CollisionService {
     }
 
 
-    public Collision checkCollision(ColliderComponent collider) {
-        return checkCollision(collider, Collections.emptyList());
+    public Collision checkCollision(ColliderComponent collider, boolean triangleTest) {
+        return checkCollision(collider, Collections.emptyList(), triangleTest);
     }
 
 
-    public Collision checkCollision(ColliderComponent collider, List<ColliderComponent> blacklist) {
+    public Collision checkCollision(ColliderComponent collider, List<ColliderComponent> blacklist, boolean triangleTesting) {
         Vector3f best = null;
         GameObject colliderObject = null;
         float bestLen = -1;
 
         for (ColliderComponent cc : engine.getComponentRegistry().getComponents(ColliderComponent.class)) {
             if (cc.getID().equals(collider.getID()) || blacklist.contains(cc)) {continue;}
-            Vector3f mtv = collider.testCollision(cc.getBounds());
+            Vector3f mtv = collider.testCollision(cc, triangleTesting);
             if (mtv != null) {
                 float len = mtv.lengthSquared();
                 if (len > bestLen) {
@@ -48,14 +48,14 @@ public class CollisionService {
 
 
 
-    public Collision checkCollision(GameObject colliderObject) {
+    public Collision checkCollision(GameObject colliderObject, boolean triangleTesting) {
         objColliders.clear();
         Collision fc = null;
         float bestLen = -1;
         collectColliders(colliderObject);
         if (objColliders.isEmpty()) return null;
         for (ColliderComponent cc : objColliders) {
-            Collision cls = checkCollision(cc, objColliders);
+            Collision cls = checkCollision(cc, objColliders, triangleTesting);
             if (cls != null && cls.length > bestLen) {
                 fc = cls;
                 bestLen = cls.length;
@@ -69,11 +69,11 @@ public class CollisionService {
         for (GameObject child : col.children) collectColliders(child);
     }
 
-    public List<Collision> checkCollisionAll(ColliderComponent collider, List<ColliderComponent> blacklist) {
+    public List<Collision> checkCollisionAll(ColliderComponent collider, List<ColliderComponent> blacklist, boolean triangleTest) {
         List<Collision> results = new ArrayList<>();
         for (ColliderComponent cc : engine.getComponentRegistry().getComponents(ColliderComponent.class)) {
             if (cc.getID().equals(collider.getID()) || blacklist.contains(cc)) continue;
-            Vector3f mtv = collider.testCollision(cc.getBounds());
+            Vector3f mtv = collider.testCollision(cc, triangleTest);
             if (mtv != null) {
                 results.add(new Collision(cc.getOwner(), new Vector3f(mtv), mtv.lengthSquared()));
             }
@@ -81,12 +81,12 @@ public class CollisionService {
         return results;
     }
 
-    public List<Collision> checkCollisionAll(GameObject colliderObject) {
+    public List<Collision> checkCollisionAll(GameObject colliderObject, boolean triangleTest) {
         objColliders.clear();
         collectColliders(colliderObject);
         List<Collision> all = new ArrayList<>();
         if (objColliders.isEmpty()) return all;
-        for (ColliderComponent cc : objColliders) {all.addAll(checkCollisionAll(cc, objColliders));}
+        for (ColliderComponent cc : objColliders) {all.addAll(checkCollisionAll(cc, objColliders, triangleTest));}
         return all;
     }
 

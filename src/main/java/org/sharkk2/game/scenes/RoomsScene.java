@@ -9,9 +9,9 @@ import org.sharkk2.sengine.core.systems.InputService;
 import org.sharkk2.sengine.core.systems.components.*;
 import org.sharkk2.sengine.core.systems.lua.LuaInstance;
 import org.sharkk2.sengine.core.systems.lua.LuaScript;
+import static org.sharkk2.sengine.core.systems.loaders.TextureLoader.*;
 
 import static org.lwjgl.glfw.GLFW.*;
-import static org.sharkk2.sengine.core.systems.AssetLoader.*;
 
 public class RoomsScene extends Scene {
     public RoomsScene(Engine engine, String sceneName) {
@@ -35,27 +35,27 @@ public class RoomsScene extends Scene {
         flashlight.intensity = 45.0f;
         flashlight.range = 150;
         flashlight.castShadow = true;
-        flashlight.lightCookieTex = engine.getAssetLoader().loadTexture("assets/textures/flashlightCookie3.jpg", TEXTURE_BLENDED | TEXTURE_FLIPPED);
+        flashlight.lightCookieTex = engine.getAssetService().textures.loadTexture("assets/textures/flashlightCookie3.jpg", TEXTURE_BLENDED | TEXTURE_FLIPPED);
         flashlight.offset.set(-0.2f, -0.25f, 0.05f);
         GameObject player = new GameObject(engine);
-        player.attachComponent(engine.getAssetLoader().primitives.cube());
+        player.attachComponent(engine.getAssetService().primitives.cube());
         player.setName("player");
         player.transform.scale(1, 2.5f, 1);
         player.transform.transformPos(0, 1, 0);
         CameraComponent cam = new CameraComponent();
         player.cascade(ModelComponent.class, (mc) -> {
             flashlight.addShadowExclusion(mc);
-            mc.getOwner().attachComponent(new ColliderComponent(mc.bounds));
+            mc.getOwner().attachComponent(new ColliderComponent(mc));
             cam.invisibleModels.add(mc);
         });
         setPrimaryCamera(cam);
         player.attachComponent(cam);
         cam.name = "niggacam";
-        cam.setColorGradingLUT(engine.getAssetLoader().loadLutTexture("assets/textures/luts/backrooms-colors.cube"));
-        cam.setLensDirtTexture(engine.getAssetLoader().loadTexture("assets/textures/DirtMaskTex.png", TEXTURE_BLENDED));
+        cam.setColorGradingLUT(engine.getAssetService().textures.loadLutTexture("assets/textures/luts/backrooms-colors.cube"));
+        cam.setLensDirtTexture(engine.getAssetService().textures.loadTexture("assets/textures/DirtMaskTex.png", TEXTURE_BLENDED));
         player.attachComponent(new PlayerController());
         player.attachComponent(flashlight);
-        LuaScript flashlightScript = engine.getAssetLoader().loadLuaScript("flashScript", "src/main/java/org/sharkk2/game/scripts/flashlight.lua");
+        LuaScript flashlightScript = engine.getAssetService().scripts.loadLuaScript("flashScript", "src/main/java/org/sharkk2/game/scripts/flashlight.lua");
         flashlightScript.passObject(flashlight, "flashlight");
         flashlightScript.passObject(cam, "cam");
         flashlightScript.enableHotReloads(true, engine);
@@ -74,7 +74,7 @@ public class RoomsScene extends Scene {
 
 
         // 41 0.2 49
-        GameObject flashLight = engine.getAssetLoader().getModel("flashlight");
+        GameObject flashLight = engine.getAssetService().models.getModel("flashlight");
         flashLight.setName("flashlight");
         LightComponent cubielightComp = new LightComponent(LightComponent.LightType.SPOT_LIGHT);
         cubielightComp.intensity = 4;
@@ -89,7 +89,7 @@ public class RoomsScene extends Scene {
         flashLight.transform.rotate(-90.000f, 0f, 99.164f);
         flashLight.attachComponent(cubielightComp);
         flashLight.cascade(ModelComponent.class, (mc) -> {
-            if (mc != null && (mc.material.getEmissiveTexture() != -1 || mc.material.emissive.length()!=0)) {
+            if (mc != null && (mc.material.getEmissiveTexture() != null || mc.material.emissive.length()!=0)) {
                 mc.material.emissiveStrength = 9;
             }
         });
@@ -98,11 +98,11 @@ public class RoomsScene extends Scene {
 
         addObject(flashLight);
 
-        GameObject smiler = engine.getAssetLoader().getModel("smiler");
+        GameObject smiler = engine.getAssetService().models.getModel("smiler");
         addObject(smiler);
 
         GameObject object = new GameObject(engine);
-        ModelComponent omc = engine.getAssetLoader().primitives.cube();
+        ModelComponent omc = engine.getAssetService().primitives.cube();
         omc.material.albedo.set(0,0,1);
         omc.material.emissiveStrength = 3;
         omc.material.emissive.set(0,0,1);
@@ -123,17 +123,17 @@ public class RoomsScene extends Scene {
         engine.getAudioService().setListener(listener);
 
 
-        GameObject backrooms = engine.getAssetLoader().getModel("map");
+        GameObject backrooms = engine.getAssetService().models.getModel("map");
         backrooms.setName("map");
         backrooms.transform.scale(1);
-        int wallpaper = engine.getAssetLoader().loadTexture("assets/textures/wallpaper.png", TEXTURE_REPEATED | TEXTURE_BLENDED);
+        Texture wallpaper = engine.getAssetService().textures.loadTexture("assets/textures/wallpaper.png", TEXTURE_REPEATED | TEXTURE_BLENDED);
 
-        float[] defUVs = engine.getAssetLoader().primitives.cube().uvs;
+        float[] defUVs = engine.getAssetService().primitives.cube().uvs;
         addObject(backrooms);
-        LuaScript flickerScript = engine.getAssetLoader().loadLuaScript("flickerScript", "src/main/java/org/sharkk2/game/scripts/flicker.lua");
+        LuaScript flickerScript = engine.getAssetService().scripts.loadLuaScript("flickerScript", "src/main/java/org/sharkk2/game/scripts/flicker.lua");
         backrooms.cascade(ModelComponent.class, (mc) -> {
-            mc.getOwner().attachComponent(new ColliderComponent(mc.bounds));
-            if (mc.material.getEmissiveTexture() != -1 || mc.material.emissive.length()!=0) {
+            mc.getOwner().attachComponent(new ColliderComponent(mc));
+            if (mc.material.getEmissiveTexture() != null || mc.material.emissive.length()!=0) {
                 mc.material.emissiveStrength = 5;
 
                 LightComponent pl = new LightComponent(LightComponent.LightType.POINT_LIGHT);
@@ -162,7 +162,7 @@ public class RoomsScene extends Scene {
         });
 
 
-        human = engine.getAssetLoader().getModel("human");
+        human = engine.getAssetService().models.getModel("human");
         human.setName("yobro");
         human.transform.position(40, 0, 47);
         addObject(human);
@@ -178,9 +178,9 @@ public class RoomsScene extends Scene {
         environment.globalLight.ambient.set(0.005f, 0.006f, 0.002f);
         environment.globalLight.intensity = 1;
 
-        engine.getAudioService().playAudio(engine.getAssetLoader().loadAudioFile("assets/audio/ambient1.wav"), 1, 1, true, "ambient");
+        engine.getAudioService().playAudio(engine.getAssetService().audio.loadAudioFile("assets/audio/ambient1.wav"), 1, 1, true, "ambient");
 
-        LuaScript blackoutScript = engine.getAssetLoader().loadLuaScript("blackoutScript", "src/main/java/org/sharkk2/game/scripts/blackout.lua");
+        LuaScript blackoutScript = engine.getAssetService().scripts.loadLuaScript("blackoutScript", "src/main/java/org/sharkk2/game/scripts/blackout.lua");
         addScript("blackoutScript", blackoutScript.newInstance());
     }
 

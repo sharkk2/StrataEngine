@@ -3,10 +3,10 @@ package org.sharkk2.game;
 import org.joml.Vector3f;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.classes.AudioData;
 import org.sharkk2.sengine.core.classes.Component;
 import org.sharkk2.sengine.core.classes.GameObject;
 import org.sharkk2.sengine.core.classes.Scene;
-import org.sharkk2.sengine.core.systems.AssetLoader;
 import org.sharkk2.sengine.core.systems.CollisionService;
 import org.sharkk2.sengine.core.systems.InputService;
 import org.sharkk2.sengine.core.systems.components.CameraComponent;
@@ -51,14 +51,14 @@ public class PlayerController extends Component {
     private float bobOffsetY = 0f;
 
 
-    private AssetLoader.AudioData leftFoot;
-    private AssetLoader.AudioData rightFoot;
+    private AudioData leftFoot;
+    private AudioData rightFoot;
 
     @Override
     protected void onObjectAttach() {
         owner.getEngine().getInputService().lockMouse(true);
-        leftFoot = owner.getEngine().getAssetLoader().loadAudioFile("assets/audio/leftFootRug.wav");
-        rightFoot = owner.getEngine().getAssetLoader().loadAudioFile("assets/audio/rightFootRug.wav");
+        leftFoot = owner.getEngine().getAssetService().audio.loadAudioFile("assets/audio/leftFootRug.wav");
+        rightFoot = owner.getEngine().getAssetService().audio.loadAudioFile("assets/audio/rightFootRug.wav");
     }
 
     @Override
@@ -66,6 +66,9 @@ public class PlayerController extends Component {
 
     @Override
     public Component copy() { return new PlayerController(); }
+
+    @Override
+    protected void onDestroy() {}
 
     @Override
     protected void onUpdate() {
@@ -223,7 +226,7 @@ public class PlayerController extends Component {
                 float walkVolume = engine.getValue("controls.walk_footstep_volume");
                 float sprintVolume = engine.getValue("controls.sprint_footstep_volume");
                 float volume = sprinting ? sprintVolume : walkVolume;
-                AssetLoader.AudioData clip = footSwitch ? leftFoot : rightFoot;
+                AudioData clip = footSwitch ? leftFoot : rightFoot;
                 engine.getAudioService().playAudio(clip, volume, FOOTSTEP_PITCH);
                 footSwitch = !footSwitch;
             }
@@ -240,7 +243,7 @@ public class PlayerController extends Component {
         if (!moveLock) move(velocityX, velocityY, velocityZ);
 
         if (input.isKeyPressed(GLFW_KEY_K)) {
-            engine.getAudioService().playAudio(engine.getAssetLoader().loadAudioFile("assets/audio/ripmygranny.wav"), 1f, FOOTSTEP_PITCH);
+            engine.getAudioService().playAudio(engine.getAssetService().audio.loadAudioFile("assets/audio/ripmygranny.wav"), 1f, FOOTSTEP_PITCH);
         }
     }
 
@@ -250,7 +253,7 @@ public class PlayerController extends Component {
 
         if (dx != 0f) {
             owner.transform.transformPos(dx, 0f, 0f);
-            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner), 0);
+            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner, true), 0);
             if (Math.abs(corr) > AXIS_EPS) {
                 owner.transform.transformPos(corr, 0f, 0f);
                 if (opposes(dx, corr)) velocityX = 0f;
@@ -259,7 +262,7 @@ public class PlayerController extends Component {
 
         if (dy != 0f) {
             owner.transform.transformPos(0f, dy, 0f);
-            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner), 1);
+            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner, true), 1);
             if (Math.abs(corr) > AXIS_EPS) {
                 owner.transform.transformPos(0f, corr, 0f);
                 if (corr > 0f) grounded = true;
@@ -269,7 +272,7 @@ public class PlayerController extends Component {
 
         if (dz != 0f) {
             owner.transform.transformPos(0f, 0f, dz);
-            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner), 2);
+            float corr = col.maxAxisPenetration(col.checkCollisionAll(owner, true), 2);
             if (Math.abs(corr) > AXIS_EPS) {
                 owner.transform.transformPos(0f, 0f, corr);
                 if (opposes(dz, corr)) velocityZ = 0f;

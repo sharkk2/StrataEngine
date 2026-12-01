@@ -9,8 +9,14 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 public class DataDrawer {
-    private final Map<String, Object> data = new HashMap<>();
-    private final List<String> persistentValues = new ArrayList<>();
+    private Map<String, Object> data = new HashMap<>();
+    private List<String> persistentValues = new ArrayList<>();
+
+    public DataDrawer() {}
+    public DataDrawer(DataDrawer dd) {
+        this.data = new HashMap<>(dd.data);
+        this.persistentValues = new ArrayList<>(dd.persistentValues);
+    }
 
     public <T> T getValue(String key, Class<T> type) {
         Object v = data.get(key);

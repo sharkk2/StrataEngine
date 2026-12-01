@@ -18,6 +18,7 @@ import static org.lwjgl.glfw.GLFW.*;
 public class GenericControllerComponent extends Component {
 
     private float speedMultiplier = 1f;
+    public float sensitivity = 0.1f;
     private boolean camLock = false;
     private boolean moveLock = false;
 
@@ -34,6 +35,9 @@ public class GenericControllerComponent extends Component {
 
     @Override
     public Component copy() { return new GenericControllerComponent(); }
+
+    @Override
+    protected void onDestroy() {}
 
     @Override
     protected void onUpdate() {
@@ -74,7 +78,6 @@ public class GenericControllerComponent extends Component {
 
         boolean isPrimary = scene.getPrimaryCamera().getID().equals(camera.getID());
         if (input.isMouseBtnDown(GLFW_MOUSE_BUTTON_MIDDLE) && !camLock && isPrimary) {
-            float sensitivity = engine.getValue("controls.mouse_sensitivity");
             float dx = input.getMouseDX() * sensitivity;
             float dy = input.getMouseDY() * sensitivity;
 
@@ -104,7 +107,7 @@ public class GenericControllerComponent extends Component {
             moveZ /= moveMag;
         }
 
-        float speed = engine.getValue("controls.max_speed") * dt * speedMultiplier;
+        float speed = dt * speedMultiplier;
         if (!moveLock) {owner.transform.transformPos(moveX * speed, moveY * speed, moveZ * speed);}
     }
 

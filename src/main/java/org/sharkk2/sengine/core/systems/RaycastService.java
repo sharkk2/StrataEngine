@@ -1,5 +1,6 @@
 package org.sharkk2.sengine.core.systems;
 
+import org.joml.Intersectionf;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
@@ -22,6 +23,9 @@ public class RaycastService {
     private final Vector4f clipScratch = new Vector4f();
     private final Matrix4f invProjMatScratch = new Matrix4f();
     private final Matrix4f invViewMatScratch = new Matrix4f();
+    private final Matrix4f invScratch = new Matrix4f();
+    private final Vector3f lo = new Vector3f(), ld = new Vector3f();
+
     public record RayHit(ModelComponent hit, float distance, float penetration) {}
 
 
@@ -69,21 +73,21 @@ public class RaycastService {
     }
 
 
-    public RayHit castRay(Vector3f position, Vector3f direction, List<ModelComponent> scanPool, float maxDistance, boolean onlyVisible) {
+    public RayHit castRay(Vector3f position, Vector3f direction, List<ModelComponent> scanPool, float maxDistance, boolean onlyVisible, boolean triangleTest) {
         direction.normalize();
         ModelComponent closest = null;
-        float closestT = maxDistance;
+        float closestT = maxDistance, closestPen = 0;
         float[] out = new float[2];
         for (ModelComponent model : scanPool) {
             if (model.getRenderMethod() == RenderMethod.RENDER_SKIP && onlyVisible) continue;
-            boolean hit = rayIntersects(position, direction, model.bounds, out);
-            if (hit && out[0] >= 0.01f && out[0] < closestT) {
-                closestT = out[0];
-                closest = model;
-            }
+            if (!rayIntersects(position, direction, model.bounds, out) || out[0] >= closestT) continue;
+            float t = (model.rigged || triangleTest) ? out[0] : raycastMesh(model, position, direction);
+            if (t < 0 || t >= closestT) continue;
+            closestT = t;
+            closest = model;
+            closestPen = out[1] - out[0];
         }
-        if (closest == null) {return null;}
-        return new RayHit(closest, closestT, out[1] - out[0]);
+        return closest == null ? null : new RayHit(closest, closestT, closestPen);
     }
 
     public Vector3f calculateScreenRay(float sX, float sY, Matrix4f projMatrix, Matrix4f viewMatrix, int screenWidth, int screenHeight) {
@@ -129,6 +133,26 @@ public class RaycastService {
         return castScreenRay(x, y, position, projMatrix, viewMatrix, engine.getWindowWidth(), engine.getWindowHeight(), scanPool, maxDistance, onlyVisible);
     }
 
+
+    /**Returns the distance to the first triangle the ray hits*/
+    public float raycastMesh(ModelComponent model, Vector3f origin, Vector3f dir) {
+        invScratch.set(model.getOwner().transform.calculateWorldMatrix()).invert();
+        invScratch.transformPosition(origin, lo);
+        invScratch.transformDirection(dir, ld);
+
+        float best = Float.MAX_VALUE;
+        for (int i = 0; i < model.indices.length; i += 3) {
+            int a = model.indices[i] * 3, b = model.indices[i + 1] * 3, c = model.indices[i + 2] * 3;
+            float t = Intersectionf.intersectRayTriangle(
+                    lo.x, lo.y, lo.z, ld.x, ld.y, ld.z,
+                    model.vertices[a], model.vertices[a + 1], model.vertices[a + 2],
+                    model.vertices[b], model.vertices[b + 1], model.vertices[b + 2],
+                    model.vertices[c], model.vertices[c + 2], model.vertices[c + 2],
+                    1e-9f);
+            if (t > 0.01f && t < best) best = t;
+        }
+        return best == Float.MAX_VALUE ? -1f : best;
+    }
 
 
 }

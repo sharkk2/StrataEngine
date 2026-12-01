@@ -1,6 +1,7 @@
 package org.sharkk2.sengine.core.systems.renderer;
 
 import org.sharkk2.sengine.Engine;
+import org.sharkk2.sengine.core.Profiler;
 
 import static org.lwjgl.opengl.GL33.*;
 
@@ -48,11 +49,11 @@ public abstract class RenderPass {
          return;
       }
 
-      long cpuStart = System.nanoTime();
+      Profiler.beginProfiling(name);
       glBeginQuery(GL_TIME_ELAPSED, queries[writeIndex]);
       onPass(fc);
       glEndQuery(GL_TIME_ELAPSED);
-      cpuTime = (float) ((System.nanoTime() - cpuStart) / 1_000_000.0);
+      cpuTime = Profiler.endProfiling(name, false);
 
       pending[writeIndex] = true;
    }

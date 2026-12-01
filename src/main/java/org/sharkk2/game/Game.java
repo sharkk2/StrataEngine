@@ -1,11 +1,10 @@
 package org.sharkk2.game;
 
 import org.sharkk2.game.scenes.MainScene;
-import org.sharkk2.game.scenes.RoomsScene;
-import org.sharkk2.game.scenes.TerrainScene;
 import org.sharkk2.game.scenes.tutScene;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.systems.loaders.ModelLoader;
 
 public class Game extends Engine {
      public static void main(String[] args) {
@@ -32,28 +31,38 @@ public class Game extends Engine {
          valueConfig.put("controls.sprint_roll_multiplier", 1.7f);
          valueConfig.put("controls.speed_ramp_time", 0.35f);
          valueConfig.put("controls.gamepad_look_speed", 120f);
-
          getThreadService().runTask(() -> {
-             getAssetLoader().loadModel("assets/models/cam.glb", "camera");
-             getAssetLoader().loadModel("assets/models/backpack/backpack.obj", "backpack");
-             getAssetLoader().loadModel("assets/models/sponza/scene.gltf", "sponza");
-             getAssetLoader().loadModel("assets/models/trees.glb", "trees");
-             getAssetLoader().loadModel("assets/models/mechanical_shark/scene.gltf", "shark");
-             getAssetLoader().loadModel("assets/models/starpiercer_sword.glb", "sword");
-             getAssetLoader().loadModel("assets/models/flashlight.glb", "flashlight");
-             // getAssetLoader().loadModel("assets/models/backroomsmap.glb", "map");
-             getAssetLoader().loadModel("assets/models/pokeball.glb", "pokeball");
-             getAssetLoader().loadModel("assets/models/fire_hydrant.glb", "fireHydrant");
-            // getAssetLoader().loadModel("assets/models/desert.glb", "terrain");
-            // getAssetLoader().loadModel("assets/models/human.glb", "human");
-             getAssetLoader().loadModel("assets/models/smiler.glb", "smiler");
-             getAssetLoader().loadModel("assets/models/crab/scene.gltf", "crab");
-             getAssetLoader().loadModel("assets/models/shark.glb", "real_shark");
-             getAssetLoader().loadModel("assets/models/phoenix.glb", "phoenix");
-             getAssetLoader().loadModel("assets/models/backpack/backpack.obj", "backpack");
+             getAssetService().models.loadModel("assets/models/cam.glb", "camera");
+             getAssetService().models.loadModel("assets/models/sponza/scene.gltf", "sponza");
+             getAssetService().models.loadModel("assets/models/trees.glb", "trees");
+             getAssetService().models.loadModel("assets/models/mechanical_shark/scene.gltf", "shark");
+             getAssetService().models.loadModel("assets/models/starpiercer_sword.glb", "sword");
+             getAssetService().models.loadModel("assets/models/flashlight.glb", "flashlight");
+            // getAssetService().models.loadModel("assets/models/backroomsmap.glb", "map");
+             getAssetService().models.loadModel("assets/models/pokeball.glb", "pokeball");
+             getAssetService().models.loadModel("assets/models/fire_hydrant.glb", "fireHydrant");
+            // getAssetService().models.loadModel("assets/models/desert.glb", "terrain");
+          //   getAssetService().models.loadModel("assets/models/human.glb", "human");
+          //   getAssetService().models.loadModel("assets/models/smiler.glb", "smiler");
+             getAssetService().models.loadModel("assets/models/crab/scene.gltf", "crab");
+          /*   getAssetService().models.loadModel(
+                     "assets/models/Bistro/Bistro_v5_2/BistroExterior.fbx",
+                     "bistro",
+                     new ModelLoader.ModelImportOptions(
+                     true,
+                             true,
+                             ModelLoader.SpecularMapMode.PACKED_ORM_NO_AO,
+                             ModelLoader.NormalMapEncoding.RG_RECONSTRUCT_Z,
+                             false
+                     )
+             ); */
+             getAssetService().models.loadModel("assets/models/backpack/backpack.obj", "backpack");
+            getAssetService().models.loadModel("assets/models/shark.glb", "real_shark");
+          //   getAssetLoader().loadModel("assets/models/phoenix.glb", "phoenix");
+          //   getAssetLoader().loadModel("assets/models/city.glb", "city", false);
 
              getThreadService().runMainThread(() -> {
-                 getSceneManager().setActiveScene(new TerrainScene(this, "main_scene"));
+                 getSceneManager().setActiveScene(new MainScene(this, "main_scene"));
              });
          });
      }

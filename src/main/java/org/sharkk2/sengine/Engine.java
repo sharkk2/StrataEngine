@@ -2,6 +2,8 @@ package org.sharkk2.sengine;
 
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLDebugMessageCallback;
+import org.sharkk2.sengine.core.Profiler;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.enums.ShadowQuality;
 import org.sharkk2.sengine.core.classes.exceptions.EngineInitException;
 import org.sharkk2.sengine.core.systems.*;
@@ -9,6 +11,7 @@ import org.sharkk2.sengine.core.systems.components.LightComponent;
 import org.sharkk2.sengine.core.systems.debug.Debugger;
 import org.sharkk2.sengine.core.systems.debug.HardwareMonitor;
 import org.sharkk2.sengine.core.systems.gui.editor.EngineEditor;
+import org.sharkk2.sengine.core.systems.loaders.AssetService;
 import org.sharkk2.sengine.core.systems.renderer.Renderer;
 import org.sharkk2.sengine.core.systems.ShaderService;
 
@@ -19,6 +22,7 @@ import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.opengl.GL11.GL_DONT_CARE;
 import static org.lwjgl.opengl.GL43.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
+import static org.sharkk2.sengine.core.systems.loaders.TextureLoader.TEXTURE_BLENDED;
 
 public class Engine {
     protected void onInit() {}
@@ -28,7 +32,7 @@ public class Engine {
     public boolean running = false;
     private boolean devMode;
 
-    public final String version = "3.2.3";
+    public final String version = "3.3.0";
     private long windowHandle;
     private int windowWidth, windowHeight;
     private long monitor;
@@ -37,7 +41,7 @@ public class Engine {
     private int fps;
     private int totalFrameCount = 0;
     private boolean showEngineSplash = true;
-    private int engineSplash;
+    private Texture engineSplash;
 
     public final HashMap<String, Boolean> ioConfig = new HashMap<>();
     public final HashMap<String, Float> valueConfig = new HashMap<>();
@@ -46,7 +50,6 @@ public class Engine {
     private Debugger debugger;
     private ShaderService shaderService;
     private RaycastService raycastService;
-    private AssetLoader assetLoader;
     private Renderer renderer;
     private SceneManager sceneManager;
     private ScriptService scriptService;
@@ -54,7 +57,7 @@ public class Engine {
     private AudioService audioService;
     private CollisionService collisionService;
     private ThreadService threadService;
-
+    private AssetService assetService;
     private ComponentRegistry componentRegistry;
 
     public float getWindowAspectRatio() {return (float) windowWidth / windowHeight;}
@@ -80,7 +83,6 @@ public class Engine {
     public long getCurrentTime() {return System.currentTimeMillis();}
     public InputService getInputService() {return inputService;}
     public ShaderService getShaderService() {return shaderService;}
-    public AssetLoader getAssetLoader() {return assetLoader;}
     public Renderer getRenderer() {return renderer;}
     public SceneManager getSceneManager() {return sceneManager;}
     public ScriptService getScriptService() {return scriptService;}
@@ -90,6 +92,7 @@ public class Engine {
     public CollisionService getCollisionService() {return collisionService;}
     public ThreadService getThreadService() {return threadService;}
     public ComponentRegistry getComponentRegistry() {return componentRegistry;}
+    public AssetService getAssetService() {return assetService;}
 
     public boolean isDevMode() {return devMode;}
 
@@ -103,6 +106,7 @@ public class Engine {
         ioConfig.put("vsync", false);
         ioConfig.put("ssao", true);
         ioConfig.put("bloom", true);
+        ioConfig.put("ssr", true);
         ioConfig.put("shadows", true);
         ioConfig.put("instancing", true);
         ioConfig.put("frustum_culling", true);
@@ -114,8 +118,8 @@ public class Engine {
         ioConfig.put("hdr", true);
 
         ioConfig.put("lens_dirt", true);
+        ioConfig.put("volumetric_lighting", true);
 
-        ioConfig.put("light_shafts", true);
 
         // todo: move those 4 into CameraComponent
         valueConfig.put("saturation", 1.6f);
@@ -132,14 +136,25 @@ public class Engine {
         valueConfig.put("bloom_spread", 0.009f);
         valueConfig.put("bloom_threshold", 1.0f);
         valueConfig.put("audio.doppler_intensity", 0.15f);
-        valueConfig.put("godray_exposure", 0.01f);
-        valueConfig.put("godray_decay", 0.85f);
-        valueConfig.put("godray_density", 0.75f);
-        valueConfig.put("godray_weight", 0.3f);
-        valueConfig.put("godray_max_brightness", 0.2f);
         valueConfig.put("res_width", 1920f);
         valueConfig.put("res_height", 1080f);
         valueConfig.put("lens_dirt.intensity", 10f);
+        valueConfig.put("ssr_dist", 30.0f);
+        valueConfig.put("ssr_steps", 32f);
+        valueConfig.put("ssr_thickness", 0.25f);
+        valueConfig.put("ssr_binary", 8f);
+        valueConfig.put("ssr_roughness", 0.35f);
+        valueConfig.put("volumetrics_scatter", 4.1f);
+        valueConfig.put("volumetrics_density", 0.002f);
+        valueConfig.put("volumetrics_extinction", 0.8f);
+        valueConfig.put("volumetricsDirectional_anisotropy", 0.33f);
+        valueConfig.put("volumetricsPoint_anisotropy", 0.33f);
+        valueConfig.put("volumetricsSpot_anisotropy", 0.33f);
+        valueConfig.put("volumetrics_maxDist", 80f);
+        valueConfig.put("volumetrics_steps", 24f);
+
+
+
     }
 
     public void initialize(int windowWidth, int windowHeight, Long monitor, boolean devMode) throws EngineInitException {
@@ -205,7 +220,7 @@ public class Engine {
         debugger = new Debugger(this);
         threadService = new ThreadService();
         shaderService = new ShaderService(this);
-        assetLoader = new AssetLoader(this);
+        assetService = new AssetService(this);
         inputService = new InputService(this);
         raycastService = new RaycastService(this);
         renderer = new Renderer(this);
@@ -213,10 +228,9 @@ public class Engine {
         audioService = new AudioService(this);
         sceneManager = new SceneManager(this);
         scriptService = new ScriptService(this);
-        engineSplash = assetLoader.loadTexture("assets/textures/sengine.png", AssetLoader.TEXTURE_BLENDED);
+        engineSplash = assetService.textures.loadTexture("assets/textures/sengine.png", TEXTURE_BLENDED);
 
         componentRegistry.scanComponents();
-
         if (devMode) {
             sengineEditor = new EngineEditor(this);
             sengineEditor.initialize();
@@ -229,7 +243,10 @@ public class Engine {
 
     public final void start() {
         if (!initialized) throw new EngineInitException("Engine is not initialized");
-        if (running) Logger.error("Engine is already running!");
+        if (running) {
+            Logger.error("Engine is already running!");
+            return;
+        }
         running = true;
         gameLoop();
         shutdown();
@@ -243,7 +260,10 @@ public class Engine {
         sceneManager.destroy();
         onDestroy();
         audioService.destroy();
+        assetService.clearCache();
         threadService.shutdown();
+        Profiler.stopAll();
+        Profiler.clearResults();
         Logger.info("Destroying window");
         glfwDestroyWindow(windowHandle);
         glfwTerminate();
@@ -269,7 +289,7 @@ public class Engine {
                 sceneManager.getActiveScene().tick();
                 renderer.renderScene(sceneManager.getActiveScene());
             } else if (showEngineSplash) {
-                debugger.render2DTextureOverlay(engineSplash);
+                debugger.render2DTextureOverlay(engineSplash.getID());
             }
 
             inputService.update();

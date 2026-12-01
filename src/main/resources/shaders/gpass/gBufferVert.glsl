@@ -10,10 +10,12 @@ layout(location = 9) in vec3 aAlbedo;
 layout(location = 10) in vec3 aEmissive;
 layout(location = 11) in vec4 aERMO_Material;
 layout(location = 13) in int aBoneOffset;
+layout(location = 14) in uint aObjId;
 
 flat out vec3 iAlbedo;
 flat out vec3 iEmissive;
 flat out vec4 iERMO_Material;
+flat out uint iObjId;
 
 out vec3 FragPos;
 out vec2 TexCoords;
@@ -23,6 +25,7 @@ layout(std140, binding = 0) uniform Camera {
     mat4 projection;
     mat4 view;
     mat4 inverseView;
+    mat4 inverseProj;
     vec3 cameraPos;
 };
 
@@ -36,7 +39,7 @@ uniform int uSkinned;
 uniform int uBoneOffset;
 
 void main() {
-    iAlbedo = aAlbedo; iEmissive = aEmissive; iERMO_Material = aERMO_Material;
+    iAlbedo = aAlbedo; iEmissive = aEmissive; iERMO_Material = aERMO_Material; iObjId = aObjId;
     int bOffset = (uInstanced == 1) ? aBoneOffset : uBoneOffset;
 
     mat4 model = (uInstanced == 1) ? iModel : uModel;

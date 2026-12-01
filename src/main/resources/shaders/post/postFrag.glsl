@@ -8,6 +8,7 @@ uniform sampler2D bloomTexture;
 uniform sampler3D lutTexture;
 uniform sampler2D lensDirtTexture;
 uniform sampler2D gPosition;
+uniform sampler2D volumetricTexture;
 uniform float bloomStrength;
 
 uniform float exposure;
@@ -18,19 +19,14 @@ uniform int applyACES;
 uniform int gammaCorrect;
 uniform int useColorGrading;
 uniform int useBloom;
+uniform int useVolumetrics;
 uniform int useLensDirt;
 uniform int AAMode;
 uniform float lensDirtIntensity;
 uniform float vignette;
 uniform vec2 sunScreenPos;
 uniform vec3 sunColor;
-uniform float godrayExposure;
-uniform float godrayDecay;
-uniform float godrayDensity;
-uniform float godrayWeight;
-uniform float godrayMaxBrightness;
-uniform int godraysEnabled;
-const int GODRAY_SAMPLES = 64;
+
 
 uniform float maxCocPixels = 4;
 uniform float focusDist = 12;
@@ -39,7 +35,7 @@ uniform float focusNearFalloff = 8.0;
 uniform float focusFarFalloff = 40.0;
 uniform int DoFEnabled;
 
-const int SAMPLES = 32;
+const int SAMPLES = 48;
 const float GOLDEN_ANGLE = 2.39996323;
 
 float luminance(vec3 color) {return dot(color, vec3(0.299, 0.587, 0.114));}
@@ -100,26 +96,32 @@ float dither(vec2 uv) {
     return fract(sin(dot(uv, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-vec3 computeGodRays(vec2 uv) {
-    vec2 deltaTexCoord = (uv - sunScreenPos) * (godrayDensity / float(GODRAY_SAMPLES));
-    float jitter = dither(uv);
-    vec2 coord = uv - deltaTexCoord * jitter;
+float viewZ(ivec2 p) {
+    return texelFetch(depthTexture, p, 0).r >= 1.0 ? 1e4 : -texelFetch(gPosition, p, 0).z;
+}
 
-    float illuminationDecay = 1.0;
-    float accum = 0.0;
+vec4 upsampledVolumetric(vec2 uv) {
+    ivec2 volSize  = textureSize(volumetricTexture, 0);
+    ivec2 fullSize = textureSize(depthTexture, 0);
+    float zRef = viewZ(ivec2(uv * vec2(fullSize)));
 
-    for (int i = 0; i < GODRAY_SAMPLES; i++) {
-        coord -= deltaTexCoord;
-        float depth = texture(depthTexture, coord).r;
-        float unoccluded = depth >= 1.0 ? 1.0 : 0.0;
-        accum += unoccluded * illuminationDecay * godrayWeight;
-        illuminationDecay *= godrayDecay;
+    vec2 pos = uv * vec2(volSize) - 0.5;
+    ivec2 base = ivec2(floor(pos));
+    vec2 f = fract(pos);
+
+    vec4 sum = vec4(0.0);
+    float wSum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        ivec2 h = clamp(base + o, ivec2(0), volSize - 1);
+        vec2 b = mix(1.0 - f, f, vec2(o));                       // bilinear weight
+        // same full-res texel the volumetric pass fetched depth from
+        float zN = viewZ(ivec2((vec2(h) + 0.5) / vec2(volSize) * vec2(fullSize)));
+        float w = b.x * b.y / (0.05 + abs(zN - zRef));           // depth weight
+        sum += texelFetch(volumetricTexture, h, 0) * w;
+        wSum += w;
     }
-
-    float distFromSun = distance(uv, sunScreenPos);
-    float radialFalloff = 1.0 - smoothstep(0.0, 2.0, distFromSun);
-    vec3 result = sunColor * accum * godrayExposure * radialFalloff;
-    return min(result, vec3(godrayMaxBrightness));
+    return sum / wSum;
 }
 
 vec3 bloomMix(vec3 clr) {
@@ -149,7 +151,8 @@ vec3 applyDof(vec2 uv, vec3 center, float centerCoc) {
 
     for (int i = 0; i < SAMPLES; i++) {
         float r = sqrt((float(i) + 0.5) / float(SAMPLES));
-        float a = float(i) * GOLDEN_ANGLE;
+        float rot = dither(uv) * 6.28318;
+        float a = float(i) * GOLDEN_ANGLE + rot;
         vec2 sampleUv = uv + vec2(cos(a), sin(a)) * r * centerRadius * texel;
 
         float sampleCoc = getCoc(sampleUv);
@@ -177,9 +180,11 @@ void main() {
         }
     }
 
-    if (godraysEnabled == 1) {
-        color += computeGodRays(TexCoord);
+    if (useVolumetrics == 1) {
+        vec4 vol = upsampledVolumetric(TexCoord);   // rgb = scatter, a = transmittance
+        color = color * vol.a + vol.rgb;
     }
+
 
     if (useBloom == 1) {
         if (useLensDirt == 1) color = bloomMix(color);

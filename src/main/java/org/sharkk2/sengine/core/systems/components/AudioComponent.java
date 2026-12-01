@@ -3,13 +3,13 @@ package org.sharkk2.sengine.core.systems.components;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.classes.AudioData;
 import org.sharkk2.sengine.core.classes.Component;
 import org.sharkk2.sengine.core.classes.enums.AudioType;
-import org.sharkk2.sengine.core.systems.AssetLoader;
 
 
 public class AudioComponent extends Component {
-    public final AssetLoader.AudioData audioData;
+    public final AudioData audioData;
     public AudioType type = AudioType.POINT_AUDIO;
     public boolean playing = false;
     public boolean looping = false;
@@ -27,7 +27,7 @@ public class AudioComponent extends Component {
     public boolean preferObjectDirection = true;
 
 
-    public AudioComponent(AssetLoader.AudioData audioData) {
+    public AudioComponent(AudioData audioData) {
         this.audioData = audioData;
     }
 
@@ -46,6 +46,9 @@ public class AudioComponent extends Component {
     protected void onUpdate() {
 
     }
+
+    @Override
+    protected void onDestroy() {}
 
     @Override
     public Component copy() {

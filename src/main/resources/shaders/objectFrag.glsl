@@ -11,6 +11,7 @@ in vec3 vNormal;
 
 out vec4 FragColor;
 
+layout(location = 5) out uint gId;
 
 uniform vec3 dlDirection;
 uniform vec3 dlColor;
@@ -60,6 +61,7 @@ uniform int useEmissiveTex;
 uniform int useAoTex;
 uniform int useOpacityTex;
 uniform int useAlphaMaskTex;
+uniform int objId;
 
 
 uniform int lightEnabled;
@@ -80,6 +82,7 @@ struct Light {
     int hasCookie;
     int cookieSlot;
     int shadowSlot;
+    float volumetricScale;
     mat4 lightSpaceMatrix;
 };
 
@@ -107,6 +110,7 @@ layout(std140, binding = 0) uniform Camera {
     mat4 uProjection;
     mat4 uView;
     mat4 uInverseView;
+    mat4 uInverseProj;
     vec3 cameraPos;
 };
 
@@ -436,4 +440,5 @@ void main() {
     }
 
     FragColor = vec4(finalColor, mat_albedo.a);
+    gId = uint(objId);
 }

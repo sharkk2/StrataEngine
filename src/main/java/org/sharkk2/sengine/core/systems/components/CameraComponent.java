@@ -1,9 +1,7 @@
 package org.sharkk2.sengine.core.systems.components;
 
 import org.joml.*;
-import org.sharkk2.sengine.core.classes.Component;
-import org.sharkk2.sengine.core.classes.GameObject;
-import org.sharkk2.sengine.core.classes.Scene;
+import org.sharkk2.sengine.core.classes.*;
 import org.sharkk2.sengine.core.classes.enums.CompassDirection;
 
 import java.lang.Math;
@@ -20,10 +18,11 @@ public class CameraComponent extends Component {
     private float roll = 0f;
     public boolean depthOfField = false;
     public boolean hideSiblingModel = true;
-    private float focusDistance = 15;
-    private float focusNearFalloff = 8f;
-    private float focusFarFalloff = 40f;
-    private float focusRange = 3f;
+    public float focusDistance = 15;
+    public float focusNearFalloff = 8f;
+    public float focusFarFalloff = 40f;
+    public float focusRange = 3f;
+    public float focusStrength = 12f; // the CoC blur radius "dof intensity"
     public float vignette = 0.5f;
     public float exposure = 1.3f;
 
@@ -31,21 +30,22 @@ public class CameraComponent extends Component {
     private final Vector3f right = new Vector3f();
     private final Matrix4f viewMatrix = new Matrix4f();
     private final Matrix4f projMatrix = new Matrix4f();
+    private final Matrix4f vpMatrix = new Matrix4f();
     private final Vector3f direction = new Vector3f(0, 0, -1);
     private final Vector3f positionOffset = new Vector3f();
     private final FrustumIntersection frustumIntersection = new FrustumIntersection();
     public final List<ModelComponent> invisibleModels = new ArrayList<>();
-    private int colorGradingLUT = -1;
-    private int lensDirtTexture = -1;
+    private Texture colorGradingLUT = Texture.emptyTexture();
+    private Texture lensDirtTexture = Texture.emptyTexture();
 
-    public void setColorGradingLUT(int cubemapTex) {
-        if (cubemapTex >= 0) colorGradingLUT = cubemapTex;
+    public void setColorGradingLUT(Texture cubemapTex) {
+        if (cubemapTex.getID() >= 0) colorGradingLUT = cubemapTex;
     }
-    public int getColorGradingLUT() {return colorGradingLUT;}
-    public void setLensDirtTexture(int texture) {
-        if (texture >= 0) lensDirtTexture = texture;
+    public Texture getColorGradingLUT() {return colorGradingLUT;}
+    public void setLensDirtTexture(Texture texture) {
+        if (texture.getID() >= 0) lensDirtTexture = texture;
     }
-    public int getLensDirtTexture() {return lensDirtTexture;}
+    public Texture getLensDirtTexture() {return lensDirtTexture;}
 
 
     public Matrix4f getViewMatrix() {
@@ -121,15 +121,14 @@ public class CameraComponent extends Component {
         return new Vector3f(positionOffset);
     }
 
-    public boolean inFrustum(GameObject object, float aspectRatio, float radius) {
-        Matrix4f proj = getProjectionMatrix(aspectRatio);
-        Matrix4f view = getViewMatrix();
-        frustumIntersection.set(proj.mul(view, new Matrix4f()));
 
-        Matrix4f world = object.transform.calculateWorldMatrix();
-        float wx = world.m30(), wy = world.m31(), wz = world.m32();
-        float maxScale = Math.max(object.transform.getWidth(), Math.max(object.transform.getHeight(), object.transform.getDepth()));
-        return frustumIntersection.testSphere(wx, wy, wz, radius * maxScale);
+    private void updateFrustum(float aspectRatio) {
+        getProjectionMatrix(aspectRatio).mul(getViewMatrix(), vpMatrix);
+        frustumIntersection.set(vpMatrix);
+    }
+
+    public boolean inFrustum(Bounds b) {
+        return frustumIntersection.testAab(b.worldMin, b.worldMax);
     }
 
     public CompassDirection getCompass() {
@@ -165,14 +164,6 @@ public class CameraComponent extends Component {
     public void getUp(Vector3f out) {out.set(up);}
     public float getRoll() {return roll;}
 
-    public void setFocusRange(float range) {this.focusRange = range;}
-    public void setFocusDistance(float dist) {this.focusDistance = dist;}
-    public void setFocusNearFalloff(float meters) {this.focusNearFalloff = meters;}
-    public void setFocusFarFalloff(float meters) {this.focusFarFalloff = meters;}
-    public float getFocusNearFalloff() {return focusNearFalloff;}
-    public float getFocusFarFalloff() {return focusFarFalloff;}
-    public float getFocusDistance() {return focusDistance;}
-    public float getFocusRange() {return focusRange;}
 
 
 
@@ -191,8 +182,11 @@ public class CameraComponent extends Component {
 
     @Override
     protected void onUpdate() {
-
+        updateFrustum(owner.getEngine().getWindowAspectRatio());
     }
+
+    @Override
+    protected void onDestroy() {}
 
     @Override
     public Component copy() {
@@ -209,10 +203,10 @@ public class CameraComponent extends Component {
         copy.vignette = vignette;
         copy.exposure = exposure;
         copy.depthOfField = depthOfField;
-        copy.setFocusFarFalloff(focusFarFalloff);
-        copy.setFocusDistance(focusDistance);
-        copy.setFocusNearFalloff(focusNearFalloff);
-        copy.setFocusRange(focusRange);
+        copy.focusFarFalloff = focusFarFalloff;
+        copy.focusDistance = focusDistance;
+        copy.focusNearFalloff = focusNearFalloff;
+        copy.focusRange = focusRange;
         return copy;
     }
 }

@@ -1,22 +1,28 @@
 package org.sharkk2.sengine.core.systems.components;
 
+import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.lwjgl.BufferUtils;
 import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.classes.Bounds;
 import org.sharkk2.sengine.core.classes.Component;
+import org.sharkk2.sengine.core.classes.Material;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.enums.DrawMode;
 import org.sharkk2.sengine.core.classes.enums.MaterialTexture;
 import org.sharkk2.sengine.core.classes.enums.RenderMethod;
 import org.sharkk2.sengine.core.systems.renderer.Renderer;
+import org.w3c.dom.Text;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 import static org.lwjgl.opengl.GL43.*;
 
 public class ModelComponent extends Component {
-    public int vao;
+    public int vao = -1;
     public int vboVerts;
     public int vboNormals;
     public int vboUVs;
@@ -26,7 +32,8 @@ public class ModelComponent extends Component {
     public float[] normals;
     public float[] uvs;
     public int[] indices;
-    public static final int INSTANCE_FLOATS = 29;
+    private float[] triAabb;
+    public static final int INSTANCE_FLOATS = 30;
     public static final int INSTANCE_STRIDE = INSTANCE_FLOATS * Float.BYTES;
     private static int instanceVbo = -1;
     public Material material = new Material();
@@ -45,6 +52,22 @@ public class ModelComponent extends Component {
     private boolean hashDirty = true;
     private String batchID = "";
     private int lastMaterialHash;
+    private GpuMesh mesh;
+    private static final Map<float[], GpuMesh> gpuMeshes = new IdentityHashMap<>();
+    private static long totalGpuBytes;
+
+    private static class GpuMesh {
+        final int vao, vboVerts, vboNormals, vboUVs, ebo, vboBoneIds, vboBoneWeights;
+        final long bytes;
+        int refs;
+        GpuMesh(int vao, int v, int n, int uv, int ebo, int ids, int weights, long bytes) {
+            this.vao = vao; this.vboVerts = v; this.vboNormals = n; this.vboUVs = uv;
+            this.ebo = ebo; this.vboBoneIds = ids; this.vboBoneWeights = weights;
+            this.bytes = bytes;
+        }
+    }
+
+    public static long getTotalGpuBytes() {return totalGpuBytes;}
 
     public void setCastShadow(boolean v) {this.castShadow = v; hashDirty = true;}
     public boolean castsShadow() {return castShadow;}
@@ -53,149 +76,11 @@ public class ModelComponent extends Component {
     public void setRenderMethod(RenderMethod method) {this.renderMethod = method; hashDirty = true;}
     public RenderMethod getRenderMethod() {return renderMethod;}
 
-    public static class Material {
-        public Vector3f albedo = new Vector3f(1, 1, 1);
-        public float roughness = 0.5f;
-        public float metalness = 0.0f;
-        public Vector3f emissive = new Vector3f(0, 0, 0);
-        public float emissiveStrength = 1f;
-        public float opacity = 1.0f;
-
-        public boolean enabled = true;
-        private boolean scannedAlbedo = false;
-        private boolean albedoTransparent = false;
-        public float alphaMaskThreshold = 0.5f;
-        public boolean alphaCutout = false;
-        private final int[] textures = new int[MaterialTexture.values().length];
-
-        {Arrays.fill(textures, -1);}
-        public int getTexture(MaterialTexture slot) {return textures[slot.ordinal()];}
-        public boolean hasTexture(MaterialTexture slot) {return textures[slot.ordinal()] != -1;}
-
-        public void setTexture(MaterialTexture slot, int id) {
-            int old = textures[slot.ordinal()];
-            if (old == id) return;
-            textures[slot.ordinal()] = id;
-            if (slot == MaterialTexture.ALBEDO) {
-                scannedAlbedo = false;
-                albedoTransparent = false;
-            }
-        }
-
-
-        public int getAlbedoTexture() { return getTexture(MaterialTexture.ALBEDO); }
-        public void setAlbedoTexture(int id) { setTexture(MaterialTexture.ALBEDO, id); }
-        public int getNormalTexture() { return getTexture(MaterialTexture.NORMAL); }
-        public void setNormalTexture(int id) { setTexture(MaterialTexture.NORMAL, id); }
-        public int getRoughnessTexture() { return getTexture(MaterialTexture.ROUGHNESS); }
-        public void setRoughnessTexture(int id) { setTexture(MaterialTexture.ROUGHNESS, id); }
-        public int getMetalnessTexture() { return getTexture(MaterialTexture.METALNESS); }
-        public void setMetalnessTexture(int id) { setTexture(MaterialTexture.METALNESS, id); }
-        public int getAoTexture() { return getTexture(MaterialTexture.AO); }
-        public void setAoTexture(int id) { setTexture(MaterialTexture.AO, id); }
-        public int getEmissiveTexture() { return getTexture(MaterialTexture.EMISSIVE); }
-        public void setEmissiveTexture(int id) { setTexture(MaterialTexture.EMISSIVE, id); }
-        public int getHeightTexture() { return getTexture(MaterialTexture.HEIGHT); }
-        public void setHeightTexture(int id) { setTexture(MaterialTexture.HEIGHT, id); }
-        public int getOpacityTexture() { return getTexture(MaterialTexture.OPACITY); }
-        public void setOpacityTexture(int id) { setTexture(MaterialTexture.OPACITY, id); }
-        public int getAlphaMaskTexture() { return getTexture(MaterialTexture.ALPHA_MASK); }
-        public void setAlphaMaskTexture(int id) { setTexture(MaterialTexture.ALPHA_MASK, id); }
-
-        public boolean isMasked() {return getAlphaMaskTexture() != -1 || alphaCutout;}
-
-        public boolean isTransparent() {
-            if (isMasked()) return false;
-            if (scannedAlbedo || getAlbedoTexture() == -1) return opacity < 1.0f || getOpacityTexture() != -1 || albedoTransparent;
-            int prevActiveUnit = glGetInteger(GL_ACTIVE_TEXTURE);
-            glActiveTexture(GL_TEXTURE0);
-            int prevBound = glGetInteger(GL_TEXTURE_BINDING_2D);
-            glBindTexture(GL_TEXTURE_2D, getAlbedoTexture());
-
-            int alphaSize = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_ALPHA_SIZE);
-            if (alphaSize > 0) {
-                int width = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH);
-                int height = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT);
-                ByteBuffer pixels = BufferUtils.createByteBuffer(width * height * 4);
-                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-                for (int i = 3; i < pixels.limit(); i += 4) {
-                    if ((pixels.get(i) & 0xFF) < 255) {
-                        albedoTransparent = true;
-                        break;
-                    }
-                }
-            }
-            glBindTexture(GL_TEXTURE_2D, prevBound);
-            glActiveTexture(prevActiveUnit);
-            scannedAlbedo = true;
-            return opacity < 1.0f || getOpacityTexture() != -1 || albedoTransparent;
-        }
-
-        public Material copy() {
-            Material copy = new Material();
-            copy.albedo = new Vector3f(this.albedo);
-            copy.roughness = this.roughness;
-            copy.metalness = this.metalness;
-            copy.emissive = new Vector3f(this.emissive);
-            copy.emissiveStrength = this.emissiveStrength;
-            copy.opacity = this.opacity;
-
-            for (MaterialTexture slot : MaterialTexture.values()) {
-                copy.setTexture(slot, getTexture(slot));
-            }
-
-            copy.enabled = this.enabled;
-            copy.alphaMaskThreshold = this.alphaMaskThreshold;
-            copy.alphaCutout = this.alphaCutout;
-
-            return copy;
-        }
-
-        @Override
-        public String toString() {
-            StringBuilder string = new StringBuilder("Material {\n" +
-                    "  albedo = " + (albedo != null ? String.format("[%.2f, %.2f, %.2f]", albedo.x, albedo.y, albedo.z) : "null") + ",\n" +
-                    "  roughness = " + roughness + ",\n" +
-                    "  metalness = " + metalness + ",\n" +
-                    "  emissive = " + (emissive != null ? String.format("[%.2f, %.2f, %.2f]", emissive.x, emissive.y, emissive.z) : "null") + ",\n" +
-                    "  emissiveStrength = " + emissiveStrength + ",\n" +
-                    "  opacity = " + opacity + ",\n" +
-                    "  alphaMaskThreshold = " + alphaMaskThreshold + ",\n" +
-                    "  alphaCutout = " + alphaCutout + "\n");
-
-            for (MaterialTexture slot : MaterialTexture.values()) {
-                string.append(" ").append(slot.name()).append(" = ").append(getTexture(slot)).append(",\n");
-            }
-            return string.append("}").toString();
-        }
-
-
-        public int hash(boolean includeValues) {
-            int result = 1;
-            if (includeValues) {
-               result = 31 * result + (albedo != null ? albedo.hashCode() : 0);
-               result = 31 * result + Float.floatToIntBits(roughness);
-               result = 31 * result + Float.floatToIntBits(metalness);
-               result = 31 * result + (emissive != null ? emissive.hashCode() : 0);
-               result = 31 * result + Float.floatToIntBits(emissiveStrength);
-               result = 31 * result + Float.floatToIntBits(opacity);
-            }
-
-            for (int texture : textures) {result = 31 * result + texture;}
-            result = 31 * result + (enabled ? 1 : 0);
-            result = 31 * result + (albedoTransparent ? 1:0);
-            result = 31 * result + Float.floatToIntBits(alphaMaskThreshold);
-            result = 31 * result + (alphaCutout ? 1 : 0);
-            return result;
-        }
-
-
-    }
-
 
     public ModelComponent(float[] vertices, float[] normals, float[] uvs, int[] indices) {
         this(vertices, normals, uvs, indices, null, null);
         this.rigged = false;
+        load();
     }
 
     public ModelComponent(float[] vertices, float[] normals, float[] uvs, int[] indices, int[] boneIds, float[] boneWeights) {
@@ -207,9 +92,16 @@ public class ModelComponent extends Component {
         this.boneIds = boneIds;
         this.boneWeights = boneWeights;
         if (boneIds != null) this.rigged = true;
+        load();
     }
 
     public void cleanup() {
+        if (mesh == null) return;
+        GpuMesh g = mesh;
+        mesh = null;
+        if (--g.refs > 0) return;
+        gpuMeshes.remove(vertices);
+        totalGpuBytes -= g.bytes;
         glDeleteBuffers(vboVerts);
         glDeleteBuffers(vboNormals);
         glDeleteBuffers(vboUVs);
@@ -223,7 +115,33 @@ public class ModelComponent extends Component {
 
 
     @Override
-    protected void onObjectAttach() {
+    protected void onObjectAttach() {}
+
+    public void load() {
+        cleanup();
+        GpuMesh shared = gpuMeshes.get(vertices);
+        if (shared != null) {
+            vao = shared.vao; vboVerts = shared.vboVerts; vboNormals = shared.vboNormals;
+            vboUVs = shared.vboUVs; ebo = shared.ebo;
+            vboBoneIds = shared.vboBoneIds; vboBoneWeights = shared.vboBoneWeights;
+        } else {
+            long bytes = ((long) vertices.length + normals.length + uvs.length + indices.length) * 4;
+            if (boneIds != null) bytes += (long) boneIds.length * 4;
+            if (boneWeights != null) bytes += (long) boneWeights.length * 4;
+            uploadBuffers();
+            shared = new GpuMesh(vao, vboVerts, vboNormals, vboUVs, ebo, vboBoneIds, vboBoneWeights, bytes);
+            gpuMeshes.put(vertices, shared);
+            totalGpuBytes += bytes;
+
+        }
+        shared.refs++;
+        mesh = shared;
+        bounds.computeLocals(vertices);
+        hashDirty = true;
+        triAabb = null;
+    }
+
+    private void uploadBuffers() {
         vao = glGenVertexArrays();
         glBindVertexArray(vao);
 
@@ -292,9 +210,11 @@ public class ModelComponent extends Component {
         glVertexAttribIPointer(13, 1, GL_INT, INSTANCE_STRIDE, 28L * Float.BYTES);
         glVertexAttribDivisor(13, 1);
 
-        glBindVertexArray(0);
+        glEnableVertexAttribArray(14);
+        glVertexAttribIPointer(14, 1, GL_UNSIGNED_INT, INSTANCE_STRIDE, 29 * Float.BYTES);
+        glVertexAttribDivisor(14, 1);
 
-        bounds.computeLocals(vertices);
+        glBindVertexArray(0);
     }
 
     private void createInstanceVBO() {
@@ -305,12 +225,16 @@ public class ModelComponent extends Component {
     }
 
     @Override
-    protected void onObjectDetach() {cleanup();}
+    protected void onObjectDetach() {}
+
+    @Override
+    protected void onDestroy() {cleanup();}
 
     @Override
     protected void onUpdate() {
         bounds.update(owner.transform.calculateWorldMatrix());
     }
+
 
     @Override
     public Component copy() {
@@ -326,10 +250,7 @@ public class ModelComponent extends Component {
     public int hashCode() {
         if (hashDirty) {
             int result = 1;
-            result = 31 * result + Arrays.hashCode(vertices);
-            result = 31 * result + Arrays.hashCode(normals);
-            result = 31 * result + Arrays.hashCode(uvs);
-            result = 31 * result + Arrays.hashCode(indices);
+            result = 31 * result + vao;
             result = 31 * result + (drawMode != null ? drawMode.hashCode() : 0);
             result = 31 * result + (castShadow ? 1 : 0);
             result = 31 * result + (renderMethod != null ? renderMethod.hashCode() : 0);
@@ -349,4 +270,28 @@ public class ModelComponent extends Component {
     }
 
     public static int getInstanceVbo() {return instanceVbo;}
+
+    public float[] getTriangleBounds() {
+        if (triAabb == null) buildTriangleBounds();
+        return triAabb;
+    }
+
+
+    private void buildTriangleBounds() {
+        int n = indices.length / 3;
+        float[] t = new float[n * 6];
+        for (int i = 0; i < n; i++) {
+            float x0 = Float.MAX_VALUE, y0 = x0, z0 = x0, x1 = -Float.MAX_VALUE, y1 = x1, z1 = x1;
+            for (int k = 0; k < 3; k++) {
+                int v = indices[i * 3 + k] * 3;
+                float x = vertices[v], y = vertices[v + 1], z = vertices[v + 2];
+                x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z);
+                x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
+            }
+            int o = i * 6;
+            t[o] = x0; t[o + 1] = y0; t[o + 2] = z0;
+            t[o + 3] = x1; t[o + 4] = y1; t[o + 5] = z1;
+        }
+        triAabb = t;
+    }
 }

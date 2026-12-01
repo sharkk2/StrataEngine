@@ -1,5 +1,6 @@
 package org.sharkk2.sengine.core.systems.gui.editor;
 
+import com.sun.management.OperatingSystemMXBean;
 import imgui.*;
 import imgui.extension.imguizmo.ImGuizmo;
 import imgui.extension.implot.ImPlot;
@@ -23,10 +24,8 @@ import org.lwjgl.system.MemoryStack;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
 import org.sharkk2.sengine.core.Helpers;
-import org.sharkk2.sengine.core.classes.Component;
-import org.sharkk2.sengine.core.classes.GameObject;
-import org.sharkk2.sengine.core.classes.Scene;
-import org.sharkk2.sengine.core.classes.Animation;
+import org.sharkk2.sengine.core.Profiler;
+import org.sharkk2.sengine.core.classes.*;
 import org.sharkk2.sengine.core.classes.enums.*;
 import org.sharkk2.sengine.core.systems.InputService;
 import org.sharkk2.sengine.core.systems.RaycastService;
@@ -36,6 +35,8 @@ import org.sharkk2.sengine.core.systems.gui.editor.commands.LifecycleCommand;
 import org.sharkk2.sengine.core.systems.gui.editor.commands.RenameCommand;
 import org.sharkk2.sengine.core.systems.gui.editor.commands.ReparentCommand;
 import org.sharkk2.sengine.core.systems.gui.editor.commands.TransformCommand;
+import org.sharkk2.sengine.core.systems.loaders.PrimitiveFactory;
+import org.sharkk2.sengine.core.systems.loaders.TextureLoader;
 import org.sharkk2.sengine.core.systems.lua.LuaScript;
 import org.sharkk2.sengine.core.systems.renderer.RenderPass;
 import org.sharkk2.sengine.core.systems.renderer.Renderer;
@@ -47,6 +48,9 @@ import static org.lwjgl.opengl.GL43.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.BufferPoolMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryUsage;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -61,12 +65,13 @@ public class EngineEditor {
     private boolean initialized = false;
     private final ImGuiImplGlfw imGuiGlfw = new ImGuiImplGlfw();
     private final ImGuiImplGl3 imGuiGl3 = new ImGuiImplGl3();
-    private final Map<String, Float> defaultValueConfig = new HashMap<>();
+    private Map<String, Float> lastProfileTimings = new HashMap<>();
     private int manipulationMode = Operation.TRANSLATE;
     public GameObject selectedObject;
 
 
-
+    private static final float THUMB = 72f;
+    private static final float PREVIEW = 256f;
     private static final int MAX_HISTORY = 200;
     private final Deque<EditCommand> undoStack = new ArrayDeque<>();
     private final Deque<EditCommand> redoStack = new ArrayDeque<>();
@@ -113,6 +118,9 @@ public class EngineEditor {
     private float[] lastCpuMS = new float[0];
     private float[] lastGpuMS = new float[0];
     private String[] lastPassNames = new String[0];
+    private String[] lastProfileNames = new String[0];
+    private float[] lastProfileCpuMS = new float[0];
+
 
     private boolean localSpace = false;
     private boolean snapEnabled = false;
@@ -138,6 +146,9 @@ public class EngineEditor {
     private final ImString consoleInput = new ImString(1024);
     private List<Logger.Entry> consoleEntries = new ArrayList<>();
     private long lastConsoleRevision = -1;
+
+    private enum GbufTex {G_POSITION, G_NORMAL, G_ALBEDO, G_MATERIAL, G_EMISSIVE, G_DEPTH, G_IDS}
+    private GbufTex currentGTex = GbufTex.G_POSITION;
 
     public EngineEditor(Engine engine) {
         this.engine = engine;
@@ -179,7 +190,6 @@ public class EngineEditor {
         engine.getInputService().setMapping("toggleMouse", InputType.KEYBOARD, GLFW_KEY_F4);
         engine.getInputService().setMapping("toggleGUI", InputType.KEYBOARD, GLFW_KEY_F9);
 
-        defaultValueConfig.putAll(new TreeMap<>(engine.valueConfig));
         applyEditorStyle();
 
         fontMap.put("CameraComponent", "\uF1C8");
@@ -312,6 +322,7 @@ public class EngineEditor {
 
     public void renderImGui() {
         if (engine.getSceneManager().getActiveScene() == null || !engine.getSceneManager().getActiveScene().isLoaded()) return;
+        Profiler.beginProfiling("engine_editor");
         tickGUI();
         if (!engine.getIO("imgui.enabled")) return;
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -414,6 +425,7 @@ public class EngineEditor {
         fgDrawList.popClipRect();
         ImGui.render();
         imGuiGl3.renderDrawData(ImGui.getDrawData());
+        Profiler.endProfiling("engine_editor");
     }
 
     private void renderMenuBar() {
@@ -475,7 +487,7 @@ public class EngineEditor {
             float localY = input.getMouseY() - viewportPos[1];
 
             if (localX >= 0 && localX < viewportSize[0] && localY >= 0 && localY < viewportSize[1]) {
-                RaycastService.RayHit hit = engine.getRaycastService().castScreenRay(
+            /**    RaycastService.RayHit hit = engine.getRaycastService().castScreenRay(
                         localX,
                         localY,
                         cam.getEyePosition(),
@@ -486,15 +498,16 @@ public class EngineEditor {
                         engine.getComponentRegistry().getComponents(ModelComponent.class),
                         1000,
                         true
-                );
+                ); **/
+                GameObject obj = engine.getRenderer().getObjectAt((int)localX, (int)localY, viewportSize[0], viewportSize[1]);
 
-                if (hit != null && input.isKeyDown(GLFW_KEY_LEFT_ALT)) {
-                    selectedObject = hit.hit().getOwner();
+                if (obj != null && input.isKeyDown(GLFW_KEY_LEFT_ALT)) {
+                    selectedObject = obj.getRoot();
                     selectedComponent = null;
-                } else if (hit != null) {
-                    selectedObject = hit.hit().getOwner().getRoot();
+                } else if (obj != null) {
+                    selectedObject = obj;
                     selectedComponent = null;
-                } else if (!input.isKeyDown(GLFW_KEY_LEFT_CONTROL)) {
+                } else  {
                     selectedObject = null;
                     selectedComponent = null;
                 }
@@ -827,11 +840,13 @@ public class EngineEditor {
             lastFPS = engine.getFps();
             lastMS = engine.getDeltaTime() * 1000;
             int passCount = engine.getRenderer().getPassCount();
-            if (passCount != lastPassNames.length) {
+            int profCount = Profiler.getProfileCount();
+            if (passCount != lastPassNames.length || profCount != lastProfileNames.length) {
                 lastCpuMS = new float[passCount];
                 lastGpuMS = new float[passCount];
                 lastPassNames = new String[passCount];
             }
+            lastProfileTimings = Profiler.getProfiles();
 
             for (int i = 0; i < passCount; i++) {
                 RenderPass rp = engine.getRenderer().getRenderPass(i);
@@ -842,38 +857,87 @@ public class EngineEditor {
         }
 
 
-        if (!ImGui.begin("FPS Profiler", showProfiler)) {
+        if (!ImGui.begin("Performance Profiler", showProfiler)) {
             ImGui.end();
             return;
         }
 
-        ImGui.text("FPS Profiler");
-        ImGui.text(String.format("%d FPS (%.3fms)", engine.getFps(), engine.getDeltaTime()*1000));
-        ImGui.separator();
-        for (int i = 0; i < lastPassNames.length; i++) {
-            ImGui.text(String.format(
-                    "%s: %.2fms total (cpu: %.3fms)",
-                    lastPassNames[i],
-                    lastGpuMS[i] + lastCpuMS[i],
-                    lastCpuMS[i]
-            ));
-        }
-
+        // Header
+        msText(lastMS, String.format("%.1f FPS  (%.2f ms)", lastFPS, lastMS));
 
         if (ftBufferFilled) {
-            if (ImPlot.beginPlot("Frame Time (ms)", "", "", new ImVec2(400, 200), 0, ImPlotFlags.CanvasOnly, ImPlotFlags.CanvasOnly)) {
-                int count = FRAME_HISTORY_SIZE;
-                for (int i = 0; i < count; i++) {
-                    int idx = ftBufferFilled ? (frameIndex + i) % count : i;
-                    float v = frameTimes[idx];
-                    if (v > 50f) v = 50f;
-                    plotX[i] = (float) i;
-                    plotY[i] = v;
+            float sum = 0, max = 0;
+            for (float t : frameTimes) { sum += t; max = Math.max(max, t); }
+            textDim(String.format("avg %.2f ms  -  max %.2f ms", sum / FRAME_HISTORY_SIZE, max));
+        }
+
+        ImGui.text(String.format("CPU: %d%% - GPU: %d%% (%dc)", HardwareMonitor.getCPULoad(), HardwareMonitor.getGPULoad(), HardwareMonitor.getGpuTemperature()));
+        ImGui.text("GPU: " + glGetString(GL_RENDERER));
+        if (ImGui.collapsingHeader("Memory", ImGuiTreeNodeFlags.DefaultOpen)) {
+            long totalMemory = HardwareMonitor.runtime.totalMemory();
+            long freeMemory = HardwareMonitor.runtime.freeMemory();
+            long usedMemory = totalMemory - freeMemory;
+            MemoryUsage nonHeap = ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();
+            long direct = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class).stream()
+                    .filter(p -> p.getName().equals("direct"))
+                    .mapToLong(BufferPoolMXBean::getMemoryUsed).sum();
+            long commit = ((OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean()).getCommittedVirtualMemorySize();
+            long mb = 1024 * 1024;
+            ImGui.text("Heap: " + usedMemory / mb + " MB used / " + totalMemory / mb + " MB allocated (max " + HardwareMonitor.runtime.maxMemory() / mb + " MB)");
+            ImGui.text("JVM non-heap: " + nonHeap.getUsed() / mb + " / " + nonHeap.getCommitted() / mb + " MB");
+            ImGui.text("Direct buffers: " + direct / mb + " MB");
+            ImGui.text("Process commit: " + commit / mb + " MB");
+            ImGui.text("GPU textures (est): " + TextureLoader.getTotalGpuBytes() / mb + " MB");
+            ImGui.text("GPU mesh (est): " + ModelComponent.getTotalGpuBytes() / mb + " MB");
+
+        }
+
+        if (ImGui.collapsingHeader("Engine profilers", ImGuiTreeNodeFlags.DefaultOpen)) {
+            int flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp;
+            if (ImGui.beginTable("##profilers", 2, flags)) {
+                ImGui.tableSetupColumn("Name");
+                ImGui.tableSetupColumn("CPU (ms)");
+                ImGui.tableHeadersRow();
+                for (Map.Entry<String, Float> prof : lastProfileTimings.entrySet()) {
+                    ImGui.tableNextRow();
+                    ImGui.tableSetColumnIndex(0);
+                    ImGui.text(prof.getKey());
+                    ImGui.tableSetColumnIndex(1);
+                    msText(prof.getValue(), String.format("%.3f", prof.getValue()));
+                }
+                ImGui.endTable();
+            }
+        }
+
+        if (ImGui.collapsingHeader("Render passes", ImGuiTreeNodeFlags.DefaultOpen)) {
+            int flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.SizingStretchProp;
+            if (ImGui.beginTable("##passes", 3, flags)) {
+                ImGui.tableSetupColumn("Pass");
+                ImGui.tableSetupColumn("GPU (ms)");
+                ImGui.tableSetupColumn("CPU (ms)");
+                ImGui.tableHeadersRow();
+                for (int i = 0; i < lastPassNames.length; i++) {
+                    ImGui.tableNextRow();
+                    ImGui.tableSetColumnIndex(0);
+                    ImGui.text(lastPassNames[i]);
+                    ImGui.tableSetColumnIndex(1);
+                    msText(lastGpuMS[i], String.format("%.2f", lastGpuMS[i]));
+                    ImGui.tableSetColumnIndex(2);
+                    msText(lastCpuMS[i], String.format("%.3f", lastCpuMS[i]));
+                }
+                ImGui.endTable();
+            }
+        }
+
+        if (ftBufferFilled) {
+            ImPlot.setNextPlotLimits(0, FRAME_HISTORY_SIZE, 0, 50, ImGuiCond.Always);
+            if (ImPlot.beginPlot("Frame Time (ms)", "", "", new ImVec2(-1, 160), 0, ImPlotFlags.CanvasOnly, ImPlotFlags.CanvasOnly)) {
+                for (int i = 0; i < FRAME_HISTORY_SIZE; i++) {
+                    plotX[i] = (float)i;
+                    plotY[i] = Math.min(frameTimes[(frameIndex + i) % FRAME_HISTORY_SIZE], 50f);
                 }
                 ImPlot.plotLine("Frame Time", plotX, plotY);
-                Float[] targetX = {0f, (float) count};
-                Float[] targetY = {16.7f, 16.7f};
-                ImPlot.plotLine("60 FPS (16.6ms)", targetX, targetY);
+                ImPlot.plotLine("60 FPS", new Float[]{0f, (float) FRAME_HISTORY_SIZE}, new Float[]{16.7f, 16.7f});
                 ImPlot.endPlot();
             }
         }
@@ -881,6 +945,13 @@ public class EngineEditor {
         ImGui.end();
 
     }
+
+    private static void msText(float ms, String fmt) {
+        if (ms <= 16.7f) ImGui.textColored(0.4f, 1f, 0.4f, 1f, fmt);
+        else if (ms <= 33.3f) ImGui.textColored(1f, 0.85f, 0.3f, 1f, fmt);
+        else ImGui.textColored(1f, 0.35f, 0.35f, 1f, fmt);
+    }
+
 
     private void renderDockspace() {
         ImGuiViewport viewport = ImGui.getMainViewport();
@@ -1107,7 +1178,7 @@ public class EngineEditor {
     }
 
     private ModelComponent buildModel(String type) {
-        var p = engine.getAssetLoader().primitives;
+        PrimitiveFactory p = engine.getAssetService().primitives;
         return switch (type) {
             case "Cube" -> p.cube();
             case "Capsule" -> p.capsule(mnrRadius.get(), 1f, slices.get(), stacks.get());
@@ -1133,7 +1204,7 @@ public class EngineEditor {
     private void renderGameObjectNode(GameObject obj) {
         if (obj.getName().startsWith("###") && obj.getName().endsWith("###")) return;
         if (!matchesFilter(obj)) return;
-        ImGui.pushID(obj.id.toString());
+        ImGui.pushID("#" + obj.id);
 
         int flags = ImGuiTreeNodeFlags.OpenOnArrow | ImGuiTreeNodeFlags.SpanAvailWidth;
         if (obj == selectedObject) flags |= ImGuiTreeNodeFlags.Selected;
@@ -1171,7 +1242,7 @@ public class EngineEditor {
             if (ImGui.menuItem("Duplicate", "Ctrl+D")) duplicateSelected();
             if (ImGui.menuItem(hidden ? "Show" : "Hide")) setHidden(obj, !hidden);
             if (ImGui.menuItem("Unparent", "", false, obj.parent != null)) reparent(obj, null);
-            if (ImGui.menuItem("Copy ID")) ImGui.setClipboardText(obj.id.toString());
+            if (ImGui.menuItem("Copy ID")) ImGui.setClipboardText("#" + obj.id);
             ImGui.separator();
             if (ImGui.menuItem("Delete", "Del")) deleteObject(obj);
             ImGui.endPopup();
@@ -1276,6 +1347,11 @@ public class EngineEditor {
         float[] ambient = new float[]{environ.globalLight.ambient.x, environ.globalLight.ambient.y, environ.globalLight.ambient.z};
         if (ImGui.colorEdit3("Directional light ambient", ambient)) {
             environ.globalLight.ambient.set(ambient[0], ambient[1], ambient[2]);
+        }
+
+        float[] dlvs = {environ.globalLight.volumetricScale};
+        if (ImGui.dragFloat("Directional light volumetric scale", dlvs, 0.01f, 0f, 10f)) {
+            environ.globalLight.volumetricScale = dlvs[0];
         }
 
         ImGui.text("Directional light direction");
@@ -1569,7 +1645,7 @@ public class EngineEditor {
 
         ImGui.text("ID: ");
         ImGui.sameLine();
-        textDim(object.id.toString());
+        textDim("Object #" + object.id);
         oName.set(object.getName());
         String nameBefore = object.getName();
         if (ImGui.inputText("Name", oName)) {
@@ -1594,12 +1670,12 @@ public class EngineEditor {
         if (root != null) {
             ImGui.text("Root parent: " + root.getName());
             ImGui.sameLine();
-            textDim(root.id.toString());
+            textDim("Object #" + root.id);
         }
         if (object.parent != null) {
             ImGui.text("Direct parent: " + object.parent.getName());
             ImGui.sameLine();
-            textDim(object.parent.id.toString());
+            textDim("Object #" + object.parent.id);
         }
 
         ImGui.text("Debug object: " + object.isDebuggingObject);
@@ -1624,16 +1700,7 @@ public class EngineEditor {
             ImGui.text("Pivot point");
             ImGui.sameLine();
             if (ImGui.smallButton("Center pivot")) {
-                // i spent a lot of time here just to realize that the pivot point should be in objedt space
-                Matrix4f invObjWorld = object.transform.calculateWorldMatrix().invert();
-                List<Vector3f> points = new ArrayList<>();
-
-                object.cascade(ModelComponent.class, mc -> points.add(invObjWorld.transformPosition(new Vector3f(mc.bounds.worldCenter))));
-
-                if (!points.isEmpty()) {
-                    Vector3f center = Helpers.calculateCenter(points.toArray(new Vector3f[0]));
-                    object.transform.setPivotPoint(center, preserveTransform.get());
-                }
+                Helpers.centerPivotPoint(object, true);
             }
             Vector3f pivpos = object.transform.getPivotPoint();
             if (renderPositionField("pivpos", pivpos)) {
@@ -1814,7 +1881,7 @@ public class EngineEditor {
             boolean lightCompEnabled = !object.hasComponent(LightComponent.class);
 
             if (ImGui.menuItem("Collider", "", false, colCompEnabled)) {
-                object.attachComponent(new ColliderComponent(object.getComponent(ModelComponent.class).bounds));
+                object.attachComponent(new ColliderComponent(object.getComponent(ModelComponent.class)));
             }
             if (ImGui.menuItem("Camera", "", false, camCompEnabled)) {
                 object.attachComponent(new CameraComponent());
@@ -1877,24 +1944,29 @@ public class EngineEditor {
                 ImBoolean DoF = new ImBoolean(camComp.depthOfField);
                 if (ImGui.checkbox("Depth of field", DoF)) {camComp.depthOfField = DoF.get();}
                 ImGui.beginDisabled(!camComp.depthOfField);
-                float[] nfo = {camComp.getFocusNearFalloff()};
-                float[] ffo = {camComp.getFocusFarFalloff()};
-                float[] fr = {camComp.getFocusRange()};
-                float[] focusDist = {camComp.getFocusDistance()};
+                float[] nfo = {camComp.focusNearFalloff};
+                float[] ffo = {camComp.focusFarFalloff};
+                float[] fr = {camComp.focusRange};
+                float[] focusDist = {camComp.focusDistance};
+                float[] focusStrength = {camComp.focusStrength};
                 if (ImGui.dragFloat("Focus range", fr, 0.01f, 0.01f, 9999)) {
-                    camComp.setFocusRange(fr[0]);
+                    camComp.focusRange = fr[0];
                 }
 
                 if (ImGui.dragFloat("Focus Distance", focusDist, 0.01f, 0.01f, 1000)) {
-                    camComp.setFocusDistance(focusDist[0]);
+                    camComp.focusDistance = focusDist[0];
                 }
 
                 if (ImGui.dragFloat("Focus near falloff", nfo, 0.01f, 0.01f, 1000)) {
-                    camComp.setFocusNearFalloff(nfo[0]);
+                    camComp.focusNearFalloff = nfo[0];
                 }
 
                 if (ImGui.dragFloat("Focus far falloff", ffo, 0.01f, 0.01f, 1000)) {
-                    camComp.setFocusFarFalloff(ffo[0]);
+                    camComp.focusFarFalloff = ffo[0];
+                }
+
+                if (ImGui.dragFloat("Focus strength (blur)", focusStrength, 1f, 2f, 48)) {
+                    camComp.focusStrength = focusStrength[0];
                 }
 
                 ImGui.sameLine();
@@ -1905,11 +1977,12 @@ public class EngineEditor {
                             camComp.getDirection(),
                             engine.getComponentRegistry().getComponents(ModelComponent.class),
                             camComp.far,
+                            true,
                             true
                     );
                     if (hit != null) {
-                        camComp.setFocusDistance(hit.distance());
-                        camComp.setFocusRange(hit.penetration());
+                        camComp.focusDistance = hit.distance();
+                        camComp.focusRange = hit.penetration();
                     }
                 }
                 ImGui.endDisabled();
@@ -1961,7 +2034,7 @@ public class EngineEditor {
 
                 ImGui.separator();
                 ImGui.text("Material");
-                ModelComponent.Material mat = modelComp.material;
+                Material mat = modelComp.material;
                 ImBoolean matEnabled = new ImBoolean(mat.enabled);
                 ImGui.beginDisabled(modelComp.getRenderMethod() != RenderMethod.RENDER_FORWARD);
                 if (ImGui.checkbox("Material enabled", matEnabled)) {
@@ -2006,15 +2079,20 @@ public class EngineEditor {
                 textDim("ID: " + modelComp.getBatchID());
                 ImGui.spacing();
                 ImGui.text("Textures");
-                textDim("Albedo: " + mat.getAlbedoTexture());
-                textDim("Normal: " + mat.getNormalTexture());
-                textDim("Roughness: " + mat.getRoughnessTexture());
-                textDim("Metalness: " + mat.getMetalnessTexture());
-                textDim("AO: " + mat.getAoTexture());
-                textDim("Emissive: " + mat.getEmissiveTexture());
-                textDim("Height: " + mat.getHeightTexture());
-                textDim("Opacity: " + mat.getOpacityTexture());
-                textDim("Alpha mask: " + mat.getAlphaMaskTexture());
+                ImGui.spacing();
+
+                if (ImGui.beginTable("##material_textures", 3)) {
+                    textureSlot("Albedo", mat.getAlbedoTexture(), () -> mat.setTexture(MaterialTexture.ALBEDO, Texture.emptyTexture()));
+                    textureSlot("Normal", mat.getNormalTexture(), () -> mat.setTexture(MaterialTexture.NORMAL, Texture.emptyTexture()));
+                    textureSlot("Roughness", mat.getRoughnessTexture(), () -> mat.setTexture(MaterialTexture.ROUGHNESS, Texture.emptyTexture()));
+                    textureSlot("Metalness", mat.getMetalnessTexture(), () -> mat.setTexture(MaterialTexture.METALNESS, Texture.emptyTexture()));
+                    textureSlot("AO", mat.getAoTexture(), () -> mat.setTexture(MaterialTexture.AO, Texture.emptyTexture()));
+                    textureSlot("Emissive", mat.getEmissiveTexture(), () -> mat.setTexture(MaterialTexture.EMISSIVE, Texture.emptyTexture()));
+                    textureSlot("Height", mat.getHeightTexture(), () -> mat.setTexture(MaterialTexture.HEIGHT, Texture.emptyTexture()));
+                    textureSlot("Opacity", mat.getOpacityTexture(), () -> mat.setTexture(MaterialTexture.OPACITY, Texture.emptyTexture()));
+                    textureSlot("Alpha mask", mat.getAlphaMaskTexture(), () -> mat.setAlphaMaskTexture(Texture.emptyTexture()));
+                    ImGui.endTable();
+                }
 
             }
             case LightComponent lightComp -> {
@@ -2040,6 +2118,11 @@ public class EngineEditor {
                 float[] range = {lightComp.range};
                 if (ImGui.dragFloat("Range", range, 0.01f, 0f, 9999f)) {
                     lightComp.range = range[0];
+                }
+
+                float[] vs = {lightComp.volumetricScale};
+                if (ImGui.dragFloat("Volumetric scale", vs, 0.01f, 0, 10)) {
+                    lightComp.volumetricScale = vs[0];
                 }
 
                 ImGui.separator();
@@ -2260,6 +2343,41 @@ public class EngineEditor {
         }
     }
 
+
+
+    private void textureSlot(String label, Texture tex, Runnable onClear) {
+        ImGui.tableNextColumn();
+        ImGui.pushID(label);
+
+        boolean has = tex != null && tex.getID() != -1;
+
+        ImGui.textDisabled(label);
+        if (has) {
+            ImGui.image(tex.getID(), THUMB, THUMB);
+            if (ImGui.isItemHovered()) {
+                ImGui.beginTooltip();
+                ImGui.text(label + "  (ID " + tex.getID() + ")");
+                ImGui.image(tex.getID(), PREVIEW, PREVIEW);
+                ImGui.endTooltip();
+            }
+            ImGui.pushStyleColor(ImGuiCol.Button, 0.709f, 0.356f, 0.282f, 1);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.505f, 0.256f, 0.182f, 1);
+            ImGui.pushStyleColor(ImGuiCol.ButtonActive, 0.505f, 0.256f, 0.182f, 1);
+            if (ImGui.smallButton("Clear")) {
+                onClear.run();
+            }
+            ImGui.popStyleColor(3);
+        } else {
+            ImGui.beginDisabled(true);
+            ImGui.button("empty", THUMB, THUMB);
+            ImGui.endDisabled();
+            textDim("none");
+        }
+
+        ImGui.spacing();
+        ImGui.popID();
+    }
+
     private void rsettingCheckbox(String name, String engineKey, Runnable r) {
         ImBoolean value = new ImBoolean(engine.getIO(engineKey));
         if (ImGui.checkbox(name, value)) {
@@ -2309,7 +2427,6 @@ public class EngineEditor {
         rsettingCheckbox("SSAO", "ssao");
         rsettingValue("SSAO Samples", "ssao_samples", 1, 100);
         rsettingCheckbox("Bloom", "bloom");
-        rsettingCheckbox("Light shafts", "light_shafts");
         rsettingValue("Lens-dirt Intensity", "lens_dirt.intensity", 0, 100);
 
         ImGui.separator();
@@ -2320,10 +2437,62 @@ public class EngineEditor {
         rsettingCheckbox("ACES Tone-mapping", "apply_aces");
         rsettingValue("Gamma", "gamma", 0, 10);
         rsettingValue("Saturation", "saturation", 0,10);
+        ImGui.separator();
+        ImGui.text("Reflections");
+        rsettingCheckbox("SSR", "ssr");
+        rsettingValue("Max distance", "ssr_dist", 1.0f, 100.0f);
+        rsettingValue("Max steps", "ssr_steps", 1.0f, 256.0f);
+        rsettingValue("Thickness", "ssr_thickness", 0.01f, 5.0f);
+        rsettingValue("Binary steps", "ssr_binary", 1.0f, 16.0f);
+        rsettingValue("Max roughness", "ssr_roughness", 0.0f, 1.0f);
+        ImGui.separator();
+        ImGui.text("Volumetric lighting");
+        rsettingCheckbox("Volumetrics", "volumetric_lighting");
+    //    rsettingCheckbox("Volumetric Fog", "volumetrics");
+        rsettingValue("Air density", "volumetrics_density", 0f, 0.1f);
+        rsettingValue("Air scatter", "volumetrics_scatter", 0f, 10);
+        rsettingValue("Ray extinction", "volumetrics_extinction", 0f, 1);
+        rsettingValue("Sun/moon light anisotropy", "volumetricsDirectional_anisotropy", -1f, 1f);
+        rsettingValue("Spot light anisotropy", "volumetricsSpot_anisotropy", -1f, 1f);
+        rsettingValue("Point light anisotropy", "volumetricsSpot_anisotropy", -1f, 1f);
+
+        rsettingValue("Max ray distance", "volumetrics_maxDist", 0f, 256f);
+        rsettingValue("Ray Steps", "volumetrics_steps", 0f, 128f);
+
+        ImGui.separator();
+        ImGui.text("G-Buffer textures");
+        if (ImGui.beginCombo("Select texture", currentGTex.name())) {
+            for (GbufTex tex : GbufTex.values()) {
+                boolean isSelected = tex.equals(currentGTex);
+                if (ImGui.selectable(tex.name(), isSelected)) {
+                    currentGTex = tex;
+                }
+                if (isSelected) {
+                    ImGui.setItemDefaultFocus();
+                }
+            }
+            ImGui.endCombo();
+        }
+
+        DataDrawer frameDat = engine.getRenderer().getLastFrameData();
+        frameDat.getValueNumber("gbuffer.position").intValue();
+        int texID = switch (currentGTex) {
+            case G_DEPTH -> frameDat.getValueNumber("gbuffer.depth").intValue();
+            case G_ALBEDO -> frameDat.getValueNumber("gbuffer.albedo").intValue();
+            case G_POSITION -> frameDat.getValueNumber("gbuffer.position").intValue();
+            case G_NORMAL -> frameDat.getValueNumber("gbuffer.normal").intValue();
+            case G_MATERIAL -> frameDat.getValueNumber("gbuffer.material").intValue();
+            case G_EMISSIVE -> frameDat.getValueNumber("gbuffer.emissive").intValue();
+            case G_IDS -> frameDat.getValueNumber("gbuffer.gIds").intValue();
+        };
+        ImGui.inputInt("Texture ID", currentTexId);
+        if (currentTexId.get() >= 0) texID = currentTexId.get();
+
+        ImGui.image(texID, 256, 256, 0, 1, 1, 0);
         ImGui.end();
     }
 
-
+    private final ImInt currentTexId = new ImInt(-1);
 
     private void renderDebugOverlay() {
         int flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoMove;
@@ -2352,7 +2521,7 @@ public class EngineEditor {
                 ImGui.text(String.format("Orientation (pitch,yaw,roll): %.1f, %.1f, %.1f", mainCamera.getPitch(), mainCamera.getYaw(), mainCamera.getRoll()));
                 ImGui.text(String.format("FOV (degrees): %.2f", mainCamera.fov));
                 ImGui.separator();
-                RaycastService.RayHit hit = engine.getRaycastService().castRay(mainCamera.getEyePosition(), mainCamera.getDirection(), engine.getComponentRegistry().getComponents(ModelComponent.class) ,mainCamera.far, true);
+                RaycastService.RayHit hit = engine.getRaycastService().castRay(mainCamera.getEyePosition(), mainCamera.getDirection(), engine.getComponentRegistry().getComponents(ModelComponent.class) ,mainCamera.far, true, true);
                 if (hit!=null) {
                     ImGui.text("Looking at: " + hit.hit().getOwner().getRoot().getName());
                 } else {

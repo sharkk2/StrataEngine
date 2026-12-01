@@ -4,11 +4,12 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
 import org.sharkk2.sengine.core.classes.Bounds;
 import org.sharkk2.sengine.core.classes.GameObject;
+import org.sharkk2.sengine.core.classes.Texture;
 import org.sharkk2.sengine.core.classes.enums.RenderMethod;
 import org.sharkk2.sengine.core.classes.exceptions.EngineInitException;
-import org.sharkk2.sengine.core.systems.AssetLoader;
 import org.sharkk2.sengine.core.systems.ShaderService;
 import org.sharkk2.sengine.core.systems.components.CameraComponent;
 import org.sharkk2.sengine.core.systems.components.LightComponent;
@@ -21,6 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.lwjgl.opengl.GL43.*;
+import static org.sharkk2.sengine.core.systems.loaders.TextureLoader.TEXTURE_NONE;
 
 public class Debugger {
     // todo: design a visualization system that's universal, clean and structured instead of this crap here
@@ -31,8 +33,6 @@ public class Debugger {
     private final Map<UUID, GameObject> visualizedLights = new HashMap<>();
     private final RenderPrimitives.RenderPrimitive overlayQuad = RenderPrimitives.quad();
     private int overlaySampler = -1;
-    private long timeNano;
-    private boolean timeQueryStarted = false;
 
 
     public Debugger(Engine engine) {
@@ -40,16 +40,12 @@ public class Debugger {
     }
 
     public void beginTimer() {
-        if (timeQueryStarted) return;
-        timeNano = System.nanoTime();
-        timeQueryStarted = true;
+        Profiler.beginProfiling("debugger_SingleTimer");
     }
 
     /**Returns timer value in millisecond*/
     public float endTimer() {
-        if (!timeQueryStarted) return -1;
-        timeQueryStarted = false;
-        return (System.nanoTime() - timeNano) / 1_000_000f;
+        return Profiler.endProfiling("debugger_SingleTimer", false);
     }
 
     public void destroyVisualization(LightComponent light) {visualizedLights.remove(light.getID());}
@@ -71,8 +67,8 @@ public class Debugger {
             return;
         }
 
-        int spriteTex = engine.getAssetLoader().loadTexture("assets/textures/lightSprite.png", AssetLoader.TEXTURE_NONE);
-        ModelComponent billboard = engine.getAssetLoader().primitives.plane();
+        Texture spriteTex = engine.getAssetService().textures.loadTexture("assets/textures/lightSprite.png", TEXTURE_NONE);
+        ModelComponent billboard = engine.getAssetService().primitives.plane();
         billboard.material.setAlbedoTexture(spriteTex);
         billboard.name = "debug_billboard";
         billboard.material.enabled = false;
@@ -88,8 +84,10 @@ public class Debugger {
         GameObject boundsobj = boundsObjects.get(bounds);
         if (boundsobj == null) {
             boundsobj = new GameObject(engine);
-            boundsobj.attachComponent(engine.getAssetLoader().primitives.wireframeBox());
-            boundsobj.getComponent(ModelComponent.class).setRenderMethod(RenderMethod.RENDER_FORWARD);
+            ModelComponent mc = engine.getAssetService().primitives.wireframeBox();
+            boundsobj.attachComponent(mc);
+            mc.setRenderMethod(RenderMethod.RENDER_FORWARD);
+            mc.frustumCulled = false;
             boundsObjects.put(bounds, boundsobj);
         }
 
@@ -105,9 +103,10 @@ public class Debugger {
         GameObject lineObj = directionObjects.get(targetObj);
         if (lineObj == null) {
             lineObj = new GameObject(engine);
-            ModelComponent mc = engine.getAssetLoader().primitives.line();
+            ModelComponent mc = engine.getAssetService().primitives.line();
             mc.material.albedo.set(1, 0, 0);
             mc.material.emissiveStrength = 2f;
+            mc.frustumCulled = false;
             mc.setRenderMethod(RenderMethod.RENDER_FORWARD);
             lineObj.attachComponent(mc);
             directionObjects.put(targetObj, lineObj);

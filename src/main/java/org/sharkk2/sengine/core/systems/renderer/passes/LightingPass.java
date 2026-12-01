@@ -38,7 +38,7 @@ public class LightingPass extends RenderPass {
         lightingShader.setFloat("dlNormalShadowBias", gsl.shadowNormalBias);
         lightingShader.setInt("globalShadowEnabled", gsl.castShadow ? 1 : 0);
         lightingShader.setInt("gsCascadeLayers", gsl.shadowMap.layers);
-        for (int i = 0; i < gsl.shadowMap.layers; i++) {
+        for (int i = 0; i < gsl.shadowMap.layers; i++) { //todo: precompute the strings to reduce allocs
             lightingShader.setMat4("gsCascadeMatrices[" + i + "]", gsl.shadowMap.matrices[i]);
             lightingShader.setFloat("gsCascadeSplits[" + i + "]", gsl.shadowMap.splits[i]);
             lightingShader.setFloat("gsCascadeTexel[" + i + "]", gsl.shadowMap.texelSizes[i]);
@@ -47,7 +47,7 @@ public class LightingPass extends RenderPass {
         glBindTexture(GL_TEXTURE_2D_ARRAY, gsl.shadowMap.depthTexture);
         lightingShader.setInt("globalShadowTex", 30);
 
-        engine.getRenderer().uploadLights(lightingShader, camPos, frameContext.lights);
+        engine.getRenderer().uploadLight(lightingShader, camPos, frameContext.lights);
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, frameContext.data.getValueNumber("gbuffer.position").intValue());

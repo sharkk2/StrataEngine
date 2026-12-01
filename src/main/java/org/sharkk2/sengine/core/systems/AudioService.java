@@ -7,6 +7,8 @@ import org.lwjgl.openal.ALC;
 import org.sharkk2.game.Game;
 import org.sharkk2.sengine.Engine;
 import org.sharkk2.sengine.Logger;
+import org.sharkk2.sengine.core.Profiler;
+import org.sharkk2.sengine.core.classes.AudioData;
 import org.sharkk2.sengine.core.classes.AudioListener;
 import org.sharkk2.sengine.core.classes.GameObject;
 import org.sharkk2.sengine.core.classes.enums.AudioType;
@@ -32,7 +34,7 @@ public class AudioService {
     public AudioListener listener;
 
     private final Deque<Integer> availableSources = new ArrayDeque<>();
-    private final Map<AssetLoader.AudioData, Integer> audioBuffers = new HashMap<>();
+    private final Map<AudioData, Integer> audioBuffers = new HashMap<>();
     private final Map<AudioComponent, Integer> componentSources = new HashMap<>();
     private final Map<AudioComponent, Vector3f> lastPositions = new HashMap<>();
     private final List<Integer> oneShotSources = new ArrayList<>();
@@ -121,6 +123,7 @@ public class AudioService {
     }
 
     public void update() {
+        Profiler.beginProfiling("audio_service");
         alDopplerFactor(engine.getValue("audio.doppler_intensity"));
         if (listener != null) listener.update();
         Iterator<Integer> it = oneShotSources.iterator();
@@ -180,6 +183,8 @@ public class AudioService {
                 startedComponents.remove(comp);
             }
         }
+        Profiler.endProfiling("audio_service");
+
     }
 
     public void playAudio(AudioComponent comp) {
@@ -217,15 +222,15 @@ public class AudioService {
         oneShotSources.add(source);
     }
 
-    public void playAudio(AssetLoader.AudioData data) {
+    public void playAudio(AudioData data) {
         playAudio(data, 1.0f, 1.0f, false, null);
     }
 
-    public void playAudio(AssetLoader.AudioData data, float volume, float pitch) {
+    public void playAudio(AudioData data, float volume, float pitch) {
         playAudio(data, volume, pitch, false, null);
     }
 
-    public void playAudio(AssetLoader.AudioData data, float volume, float pitch, boolean looping, String name) {
+    public void playAudio(AudioData data, float volume, float pitch, boolean looping, String name) {
         if (looping && name == null) {
             Logger.error("Looping audio requires a name to be stoppable");
             return;
@@ -285,7 +290,7 @@ public class AudioService {
         return velocity;
     }
 
-    private int getBuffer(AssetLoader.AudioData data) {
+    private int getBuffer(AudioData data) {
 
         Integer cached = audioBuffers.get(data);
         if (cached != null) return cached;

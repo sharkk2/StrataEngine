@@ -71,6 +71,9 @@ public class AnimationComponent extends Component {
     protected void onObjectDetach() {}
 
     @Override
+    protected void onDestroy() {}
+
+    @Override
     protected void onUpdate() {
         float dt = owner.getEngine().getDeltaTime();
 

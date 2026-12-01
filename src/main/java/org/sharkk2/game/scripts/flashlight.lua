@@ -17,8 +17,8 @@ if enabled == nil then
     dirs = {}
     enabled = true
     currentIntensity = flashlight.intensity
-    defaultFov = cam:getFov()
-    currentFov = cam:getFov()
+    defaultFov = cam.fov
+    currentFov = cam.fov
     defaultOffset = mathlib.vec3(flashlight.offset.x, flashlight.offset.y, flashlight.offset.z)
     currentOffset = mathlib.vec3(flashlight.offset.x, flashlight.offset.y, flashlight.offset.z)
     flickerTimer = 10.0 + math.random() * 5.0
@@ -42,7 +42,7 @@ flashlight.offset:set(currentOffset:raw());
 
 local targetFov = rightClickHeld and (defaultFov - 5.0) or defaultFov
 currentFov = currentFov + (targetFov - currentFov) * math.min(1.0, dt * 10.0)
-cam:setFov(currentFov)
+cam.fov = currentFov;
 
 local frame = engine:getTotalFrameCount()
 dirs[frame] = cam:getDirection()
