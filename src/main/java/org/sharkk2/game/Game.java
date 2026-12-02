@@ -16,7 +16,6 @@ public class Game extends Engine {
 
      @Override
      public void onInit() {
-         Logger.warning("i warn u nigga");
          valueConfig.put("controls.gravity", 0.098f);
          valueConfig.put("controls.jump_force", 5f);
          valueConfig.put("controls.bob_frequency", 2f);
